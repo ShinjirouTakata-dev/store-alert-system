@@ -10,6 +10,11 @@ and exposes the current positions as JSON.
         -> POST http://<relay-PC>:8091/ble-scan   (token required)
            {receiver_id, zone_id, timestamp,
             readings: [{uuid, major, minor, rssi, emergency?}]}
+    INGICS iGS03E gateways (production) can post their scan reports to
+        -> POST http://<relay-PC>:8091/igs03     (token required)
+           text/plain body of $GPRP lines (CSV); the iBeacon payload is
+           decoded from the raw packet and merged into the same ingest
+           path. Gateway MAC -> zone mapping: --gateways gateways.json
         -> this bridge (SQLite: ble_history.db)
         -> GET  /current   -> [{tag, minor, holder, role, zone, updated_at}]
         -> GET  /stays     -> zone stay history (derived from zone_events)
@@ -27,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import statistics
 import threading
@@ -458,16 +464,127 @@ def minor_of(tag: str):
 
 
 # --------------------------------------------------------------------------
+# INGICS iGS03 gateway payloads (pure parsing, unit-tested)
+# --------------------------------------------------------------------------
+#
+# The iGS03E reports scans as CSV text lines (verified against the
+# N-style manual):
+#     $GPRP,<tag MAC>,<gateway MAC>,<RSSI>,<raw packet hex>,<epoch sec>
+# The raw packet carries the BLE advertisement; an iBeacon shows up as
+# the Apple company id + type marker "4C000215" followed by
+# UUID(32 hex) / Major(4 hex) / Minor(4 hex) / TX power(2 hex).
+
+_IBEACON_MARKER = "4c000215"
+_IBEACON_DATA_HEX = 32 + 4 + 4 + 2  # uuid + major + minor + tx power
+
+
+def _normalize_mac(value) -> str | None:
+    """'aabbccddeeff' / 'aa:bb:cc:dd:ee:ff' -> 'AA:BB:CC:DD:EE:FF'."""
+    if not isinstance(value, str):
+        return None
+    digits = re.sub(r"[^0-9A-Fa-f]", "", value.strip()).upper()
+    if len(digits) != 12:
+        return None
+    return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+
+
+def _format_uuid(hex32: str) -> str:
+    h = hex32.upper()
+    return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+def _parse_gprp_line(line: str):
+    """One $GPRP line -> (reading | None, reason).
+
+    reason is 'ok', 'non_ibeacon' (well-formed report whose packet is
+    not an iBeacon, e.g. Eddystone) or 'invalid' (malformed line,
+    including a truncated iBeacon payload).
+    """
+    parts = [p.strip() for p in line.strip().split(",")]
+    if len(parts) < 6 or parts[0] != "$GPRP":
+        return None, "invalid"
+    tag_mac = _normalize_mac(parts[1])
+    gateway_mac = _normalize_mac(parts[2])
+    if tag_mac is None or gateway_mac is None:
+        return None, "invalid"
+    try:
+        rssi = int(parts[3])
+        ts = float(parts[5])
+    except ValueError:
+        return None, "invalid"
+    packet = re.sub(r"\s+", "", parts[4]).lower()
+    try:
+        bytes.fromhex(packet)
+    except ValueError:
+        return None, "invalid"
+    idx = packet.find(_IBEACON_MARKER)
+    if idx < 0:
+        return None, "non_ibeacon"
+    beacon = packet[idx + len(_IBEACON_MARKER):]
+    if len(beacon) < _IBEACON_DATA_HEX:
+        return None, "invalid"
+    return {
+        "tag_mac": tag_mac,
+        "gateway_mac": gateway_mac,
+        "rssi": rssi,
+        "uuid": _format_uuid(beacon[0:32]),
+        "major": int(beacon[32:36], 16),
+        "minor": int(beacon[36:40], 16),
+        "timestamp": ts,
+    }, "ok"
+
+
+def parse_gprp_line(line: str) -> dict | None:
+    """Parse one $GPRP line into a reading dict, or None when the line
+    is not a usable iBeacon report."""
+    reading, _ = _parse_gprp_line(line)
+    return reading
+
+
+def parse_gprp_body(text: str):
+    """Parse a (possibly multi-line) $GPRP body.
+
+    Returns (readings_by_gateway, stats): readings grouped by the
+    normalized gateway MAC, and line counts {lines, parsed,
+    skipped_non_ibeacon, skipped_invalid}. Blank lines are ignored.
+    """
+    by_gateway: dict[str, list[dict]] = {}
+    stats = {"lines": 0, "parsed": 0,
+             "skipped_non_ibeacon": 0, "skipped_invalid": 0}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        stats["lines"] += 1
+        reading, reason = _parse_gprp_line(line)
+        if reading is None:
+            key = "skipped_non_ibeacon" if reason == "non_ibeacon" \
+                else "skipped_invalid"
+            stats[key] += 1
+            continue
+        stats["parsed"] += 1
+        by_gateway.setdefault(reading["gateway_mac"], []).append(reading)
+    return by_gateway, stats
+
+
+# --------------------------------------------------------------------------
 # Bridge (transport-independent core)
 # --------------------------------------------------------------------------
 
 class BleBridge:
     def __init__(self, db_path, holders: dict | None = None,
                  tracker: ZoneTracker | None = None,
-                 enforce_work_hours: bool = True):
+                 enforce_work_hours: bool = True,
+                 gateways: dict | None = None):
         self.store = BleStore(db_path)
         self.tracker = tracker or ZoneTracker()
         self.holders = holders or {}
+        # gateway MAC (normalized) -> {"zone_id":..., "receiver_id":...}
+        self.gateways: dict[str, dict] = {}
+        for mac, info in (gateways or {}).items():
+            normalized = _normalize_mac(str(mac))
+            if normalized is not None and isinstance(info, dict):
+                self.gateways[normalized] = info
         self._updated_at: dict[str, float] = {}
         # Privacy rule (decided 2026-11-14): acquisition happens only
         # inside each holder's work window (holders.json work_start /
@@ -543,6 +660,54 @@ class BleBridge:
         self.store.save_events(events)
         return {"accepted": len(readings),
                 "dropped_out_of_hours": dropped, "events": events}
+
+    # -- iGS03 gateway ingestion ---------------------------------------
+    def gateway_assignment(self, gateway_mac: str) -> tuple[str, str]:
+        """(receiver_id, zone_id) for a normalized gateway MAC.
+
+        Defaults keep an unmapped gateway usable for a connectivity
+        check: receiver_id 'igs03-<last 6 hex digits of the MAC>' and
+        zone_id 'unknown'.
+        """
+        info = self.gateways.get(gateway_mac) or {}
+        receiver_id = info.get("receiver_id") or \
+            "igs03-" + gateway_mac.replace(":", "")[-6:]
+        zone_id = info.get("zone_id") or "unknown"
+        return str(receiver_id), str(zone_id)
+
+    def ingest_gateways(self, text: str) -> dict:
+        """Take a $GPRP body from iGS03 gateways and feed every parsed
+        iBeacon reading through the normal ingest() path (so the
+        work-hours gate, storage and ZoneTracker all apply unchanged).
+        One ingest() call per gateway, timestamped at that gateway's
+        newest line epoch (ingest() has a single payload timestamp)."""
+        by_gateway, stats = parse_gprp_body(text)
+        stored = 0
+        dropped = 0
+        events: list[dict] = []
+        for gateway_mac, gw_readings in by_gateway.items():
+            receiver_id, zone_id = self.gateway_assignment(gateway_mac)
+            result = self.ingest({
+                "receiver_id": receiver_id,
+                "zone_id": zone_id,
+                "timestamp": max(r["timestamp"] for r in gw_readings),
+                "readings": [
+                    {"uuid": r["uuid"], "major": r["major"],
+                     "minor": r["minor"], "rssi": r["rssi"]}
+                    for r in gw_readings
+                ],
+            })
+            stored += result["accepted"]
+            dropped += result["dropped_out_of_hours"]
+            events.extend(result["events"])
+        return {
+            "accepted_lines": stats["parsed"],
+            "stored_readings": stored,
+            "skipped_non_ibeacon": stats["skipped_non_ibeacon"],
+            "skipped_invalid": stats["skipped_invalid"],
+            "dropped_out_of_hours": dropped,
+            "events": events,
+        }
 
     def current(self, now: float | None = None) -> list[dict]:
         now = now or time.time()
@@ -707,7 +872,7 @@ def make_handler(bridge: BleBridge, token: str):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path != "/ble-scan":
+            if path not in ("/ble-scan", "/igs03"):
                 self._send_json(404, {"error": "not found"})
                 return
             if not self._authorized():
@@ -715,8 +880,14 @@ def make_handler(bridge: BleBridge, token: str):
                 return
             try:
                 length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                result = bridge.ingest(payload)
+                raw = self.rfile.read(length) if length > 0 else b""
+                if path == "/igs03":
+                    # Gateway reports are CSV text, not JSON.
+                    result = bridge.ingest_gateways(
+                        raw.decode("utf-8", errors="replace"))
+                else:
+                    payload = json.loads(raw or b"{}")
+                    result = bridge.ingest(payload)
             except (ValueError, json.JSONDecodeError) as e:
                 self._send_json(400, {"error": str(e)})
                 return
@@ -734,12 +905,27 @@ def load_holders(path: str | None) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def load_gateways(path: str | None) -> dict:
+    """gateway MAC -> {"zone_id":..., "receiver_id":...} mapping for
+    iGS03 gateways (see gateways.example.json). Missing file = no
+    mapping; gateways then report as zone 'unknown'."""
+    if not path:
+        return {}
+    p = Path(path)
+    if not p.exists():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="BLE beacon bridge (block 3-b)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--db", default="./ble_history.db")
     ap.add_argument("--holders", default="./holders.json")
+    ap.add_argument("--gateways", default="./gateways.json",
+                    help="iGS03 gateway MAC -> zone mapping JSON "
+                         "(missing file = all gateways 'unknown')")
     ap.add_argument("--token", default=os.environ.get("BLE_BRIDGE_TOKEN", ""))
     ap.add_argument("--disable-work-hours", action="store_true",
                     help="maintenance only: accept readings outside the "
@@ -752,6 +938,7 @@ def main() -> None:
             "token is required: set BLE_BRIDGE_TOKEN or pass --token")
 
     bridge = BleBridge(args.db, holders=load_holders(args.holders),
+                       gateways=load_gateways(args.gateways),
                        enforce_work_hours=not args.disable_work_hours)
     server = ThreadingHTTPServer((args.host, args.port),
                                  make_handler(bridge, args.token))
