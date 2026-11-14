@@ -7,11 +7,15 @@ class StatusHeader extends StatelessWidget {
   final String? error;
   final int clientCountHint;
 
+  /// 時計ボタンのタップ時コールバック（null ならボタンを出さない）。
+  final VoidCallback? onClockTap;
+
   const StatusHeader({
     super.key,
     required this.state,
     this.error,
     this.clientCountHint = 0,
+    this.onClockTap,
   });
 
   @override
@@ -104,6 +108,16 @@ class StatusHeader extends StatelessWidget {
             ),
           ] else
             const Spacer(),
+          if (onClockTap != null)
+            IconButton(
+              icon: const Icon(Icons.schedule, size: 20),
+              color: AppTheme.textSecondary,
+              tooltip: '時計',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: onClockTap,
+            ),
         ],
       ),
     );

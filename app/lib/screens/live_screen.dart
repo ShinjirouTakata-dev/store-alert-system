@@ -5,6 +5,7 @@ import 'package:vibration/vibration.dart';
 import '../services/notification_service.dart';
 
 import '../models/alert_event.dart';
+import 'clock_screen.dart';
 import '../services/settings_service.dart';
 import '../services/ws_service.dart';
 import '../theme/app_theme.dart';
@@ -99,6 +100,9 @@ class _LiveScreenState extends State<LiveScreen>
                 child: StatusHeader(
                   state: ws.state,
                   error: ws.lastError,
+                  onClockTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ClockScreen()),
+                  ),
                 ),
               ),
 
