@@ -17,7 +17,8 @@ UUID = "11111111-2222-3333-4444-555555555555"
 
 def start_server(tmp_path):
     bridge = BleBridge(tmp_path / "ble.db",
-                       holders={"1001": {"name": "従業員A", "role": "cashier"}})
+                       holders={"1001": {"name": "従業員A", "role": "cashier"}},
+                     enforce_work_hours=False)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge, TOKEN))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return bridge, server, server.server_address[1]

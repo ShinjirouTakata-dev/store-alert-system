@@ -31,6 +31,7 @@ import sqlite3
 import statistics
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -178,6 +179,122 @@ class ZoneTracker:
 
     def snapshot(self) -> dict[str, str]:
         return {t: z for t, z in self._current.items() if z is not None}
+
+    def force_exit(self, tag: str, at_ts: float,
+                   reason: str = "") -> list[dict]:
+        """Close the tag's current stay at an exact timestamp and reset
+        its state (used when acquisition must stop at a fixed boundary,
+        e.g. the end of the holder's work hours). Samples are cleared so
+        a later evaluate() cannot resurrect the stay from stale data."""
+        events: list[dict] = []
+        current = self._current.get(tag)
+        if current is not None:
+            events.append({"type": "exit", "tag": tag, "zone": current,
+                           "timestamp": at_ts, "reason": reason})
+        self._current[tag] = None
+        self._candidate[tag] = None
+        self._candidate_count[tag] = 0
+        self._samples.pop(tag, None)
+        self._last_seen.pop(tag, None)
+        self._last_eval.pop(tag, None)
+        return events
+
+
+# --------------------------------------------------------------------------
+# Work-hours gate (privacy rule: acquire only during working hours)
+# --------------------------------------------------------------------------
+
+#: Acquisition windows are defined in store local time. The stores are
+#: in Japan, which has no DST, so a fixed +09:00 offset is exact and
+#: avoids depending on tzdata being present on the relay PC.
+JST = timezone(timedelta(hours=9), "JST")
+
+
+def _parse_hhmm(value, *, allow_24: bool = False) -> int | None:
+    """'HH:MM' -> minutes of day, or None when malformed.
+
+    With allow_24, '24:00' is accepted as 1440 (end of day) so a full
+    24-hour window can be written as 00:00-24:00."""
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        h, m = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if allow_24 and h == 24 and m == 0:
+        return 1440
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
+    return h * 60 + m
+
+
+class WorkWindow:
+    """One holder's daily acquisition window in JST.
+
+    start/end are minutes of day. When start > end the window wraps
+    past midnight (night shift, e.g. 22:00-06:00).
+    """
+
+    def __init__(self, start_min: int, end_min: int):
+        self.start_min = start_min
+        self.end_min = end_min
+
+    @classmethod
+    def from_holder(cls, holder: dict | None) -> "WorkWindow | None":
+        """The holder's explicitly configured window, or None when the
+        holder does not restrict acquisition (the initial value is a
+        full 24 hours — see full_day())."""
+        if not holder:
+            return None
+        start = _parse_hhmm(holder.get("work_start"))
+        end = _parse_hhmm(holder.get("work_end"), allow_24=True)
+        if start is None or end is None or start == end:
+            return None
+        return cls(start, end)
+
+    @classmethod
+    def full_day(cls) -> "WorkWindow":
+        """00:00-24:00 — the initial value for every holder. Leaving
+        the store takes the tag out of radio range anyway, so in
+        practice stays also end naturally by silence."""
+        return cls(0, 1440)
+
+    @property
+    def wraps(self) -> bool:
+        return self.start_min > self.end_min
+
+    def _interval(self, day) -> tuple[float, float]:
+        """(start_epoch, end_epoch) of the window starting on local date
+        `day` (a datetime.date in JST)."""
+        base = datetime(day.year, day.month, day.day, tzinfo=JST)
+        start = base + timedelta(minutes=self.start_min)
+        end = base + timedelta(minutes=self.end_min)
+        if self.wraps:
+            end += timedelta(days=1)
+        return start.timestamp(), end.timestamp()
+
+    def contains(self, ts: float) -> bool:
+        day = datetime.fromtimestamp(ts, JST).date()
+        for offset in (-1, 0):
+            start, end = self._interval(day + timedelta(days=offset))
+            if start <= ts < end:
+                return True
+        return False
+
+    def last_end_before(self, ts: float) -> float | None:
+        """The most recent window-end epoch at or before `ts` (the exact
+        moment an open stay should be closed when a reading arrives
+        outside the window)."""
+        day = datetime.fromtimestamp(ts, JST).date()
+        ends = []
+        for offset in (-1, 0, 1):
+            _, end = self._interval(day + timedelta(days=offset))
+            if end <= ts:
+                ends.append(end)
+        return max(ends) if ends else None
 
 
 # --------------------------------------------------------------------------
@@ -346,16 +463,38 @@ def minor_of(tag: str):
 
 class BleBridge:
     def __init__(self, db_path, holders: dict | None = None,
-                 tracker: ZoneTracker | None = None):
+                 tracker: ZoneTracker | None = None,
+                 enforce_work_hours: bool = True):
         self.store = BleStore(db_path)
         self.tracker = tracker or ZoneTracker()
         self.holders = holders or {}
         self._updated_at: dict[str, float] = {}
+        # Privacy rule (decided 2026-11-14): acquisition happens only
+        # inside each holder's work window (holders.json work_start /
+        # work_end, JST). Readings outside the window are discarded —
+        # never stored. The initial value for every holder is a full
+        # 24 hours (00:00-24:00); restrict a holder by giving them a
+        # real window in holders.json. Disable only for maintenance
+        # via --disable-work-hours.
+        self.enforce_work_hours = enforce_work_hours
+        self._windows: dict[str, WorkWindow] = {}
+        for key, h in self.holders.items():
+            window = WorkWindow.from_holder(h if isinstance(h, dict)
+                                            else None)
+            if window is not None:
+                self._windows[str(key)] = window
 
     def holder_for(self, tag: str) -> dict:
         minor = minor_of(tag)
         h = self.holders.get(str(minor)) or self.holders.get(tag) or {}
         return {"name": h.get("name"), "role": h.get("role")}
+
+    def window_for(self, tag: str) -> WorkWindow:
+        """The holder's configured window, or the 24-hour initial
+        value when the holder (or the tag) has no restriction."""
+        minor = minor_of(tag)
+        return self._windows.get(str(minor)) or self._windows.get(tag) \
+            or WorkWindow.full_day()
 
     def ingest(self, payload: dict) -> dict:
         receiver_id = str(payload.get("receiver_id", ""))
@@ -365,8 +504,32 @@ class BleBridge:
         if not isinstance(readings, list):
             raise ValueError("readings must be a list")
 
-        tags = self.store.save_batch(receiver_id, zone_id, ts, readings)
         events: list[dict] = []
+        dropped = 0
+        if self.enforce_work_hours:
+            accepted: list[dict] = []
+            closed: set[str] = set()
+            for r in readings:
+                tag = tag_key(r.get("uuid"), r.get("major"),
+                              r.get("minor"))
+                window = self.window_for(tag)
+                if window is not None and window.contains(ts):
+                    accepted.append(r)
+                    continue
+                dropped += 1
+                # Outside the window: discard the reading. If the tag
+                # still has an open stay, close it exactly at the
+                # window end rather than letting it linger.
+                if window is not None and tag not in closed \
+                        and self.tracker.current_zone(tag) is not None:
+                    end = window.last_end_before(ts)
+                    if end is not None:
+                        events.extend(self.tracker.force_exit(
+                            tag, end, reason="work_hours_end"))
+                        closed.add(tag)
+            readings = accepted
+
+        tags = self.store.save_batch(receiver_id, zone_id, ts, readings)
         seen_tags: set[str] = set()
         for r, tag in zip(readings, tags):
             rssi = _to_int(r.get("rssi"))
@@ -378,7 +541,8 @@ class BleBridge:
                 events.extend(self.tracker.evaluate(tag, ts))
         events.extend(self.tracker.tick(ts))
         self.store.save_events(events)
-        return {"accepted": len(readings), "events": events}
+        return {"accepted": len(readings),
+                "dropped_out_of_hours": dropped, "events": events}
 
     def current(self, now: float | None = None) -> list[dict]:
         now = now or time.time()
@@ -577,13 +741,18 @@ def main() -> None:
     ap.add_argument("--db", default="./ble_history.db")
     ap.add_argument("--holders", default="./holders.json")
     ap.add_argument("--token", default=os.environ.get("BLE_BRIDGE_TOKEN", ""))
+    ap.add_argument("--disable-work-hours", action="store_true",
+                    help="maintenance only: accept readings outside the "
+                         "holders' work windows (privacy rule is ON by "
+                         "default; do not use in normal operation)")
     args = ap.parse_args()
 
     if not args.token:
         raise SystemExit(
             "token is required: set BLE_BRIDGE_TOKEN or pass --token")
 
-    bridge = BleBridge(args.db, holders=load_holders(args.holders))
+    bridge = BleBridge(args.db, holders=load_holders(args.holders),
+                       enforce_work_hours=not args.disable_work_hours)
     server = ThreadingHTTPServer((args.host, args.port),
                                  make_handler(bridge, args.token))
     print(f"ble_receiver listening on {args.host}:{args.port} "

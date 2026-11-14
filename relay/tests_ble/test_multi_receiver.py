@@ -19,7 +19,8 @@ T0 = 1_760_000_000.0
 
 def make_bridge(tmp_path):
     return BleBridge(tmp_path / "ble.db",
-                     holders={"1001": {"name": "従業員A", "role": "cashier"}})
+                     holders={"1001": {"name": "従業員A", "role": "cashier"}},
+                     enforce_work_hours=False)
 
 
 def report(bridge, receiver_id, zone, ts, rssi, minor=1001):

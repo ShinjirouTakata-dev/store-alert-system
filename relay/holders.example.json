@@ -1,1 +1,1 @@
-{"1001":{"name":"従業員A","role":"cashier"},"1002":{"name":"従業員B","role":"backyard"},"1003":{"name":"従業員C","role":"manager"}}
+{"1001":{"name":"従業員A","role":"cashier","work_end":"24:00","work_start":"00:00"},"1002":{"name":"従業員B","role":"backyard","work_end":"24:00","work_start":"00:00"},"1003":{"name":"従業員C","role":"manager","work_end":"24:00","work_start":"00:00"}}
