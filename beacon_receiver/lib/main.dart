@@ -42,6 +42,7 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   final _urlCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
   final _uuidCtrl = TextEditingController();
+  final _ownMinorCtrl = TextEditingController();
 
   bool _ignoringBattery = false;
   bool _autoResumed = false;
@@ -64,6 +65,10 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       _urlCtrl.text = _settings.bridgeUrl;
       _tokenCtrl.text = _settings.token;
       _uuidCtrl.text = _settings.targetUuid;
+      _ownMinorCtrl.text = _settings.ownTagMinor?.toString() ?? '';
+      _aggregator
+        ..ownMinor = _settings.ownTagMinor
+        ..excludeOwnTag = _settings.excludeOwnTag;
     });
     await _refreshBatteryStatus();
     // 再起動・プロセス再生成後の自動再開：前回スキャン中だった場合は
@@ -86,7 +91,11 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       ..receiverId = _receiverCtrl.text.trim()
       ..bridgeUrl = _urlCtrl.text.trim()
       ..token = _tokenCtrl.text.trim()
-      ..targetUuid = _uuidCtrl.text.trim();
+      ..targetUuid = _uuidCtrl.text.trim()
+      ..ownTagMinor = int.tryParse(_ownMinorCtrl.text.trim());
+    _aggregator
+      ..ownMinor = _settings.ownTagMinor
+      ..excludeOwnTag = _settings.excludeOwnTag;
     await _settings.save();
   }
 
@@ -107,7 +116,14 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   @override
   void dispose() {
     _runtime.dispose();
-    for (final c in [_zoneCtrl, _receiverCtrl, _urlCtrl, _tokenCtrl, _uuidCtrl]) {
+    for (final c in [
+      _zoneCtrl,
+      _receiverCtrl,
+      _urlCtrl,
+      _tokenCtrl,
+      _uuidCtrl,
+      _ownMinorCtrl,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -179,8 +195,12 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
             ListTile(
               dense: true,
               leading: const Icon(Icons.bluetooth_audio),
-              title: Text('Minor ${t.minor}（Major ${t.major}）'),
-              subtitle: Text(t.uuid),
+              title: Text('Minor ${t.minor}（Major ${t.major}）'
+                  '${_aggregator.isOwnTag(t) ? '（自分のタグ）' : ''}'),
+              subtitle: Text(_aggregator.isOwnTag(t) &&
+                      _settings.excludeOwnTag
+                  ? '${t.uuid}\n送信対象から除外中'
+                  : t.uuid),
               trailing: Text('${t.rssi} dBm\n'
                   '${t.seenAt.hour.toString().padLeft(2, '0')}:'
                   '${t.seenAt.minute.toString().padLeft(2, '0')}:'
@@ -211,6 +231,29 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
             controller: _uuidCtrl,
             decoration: const InputDecoration(
                 labelText: '対象 iBeacon UUID（店舗UUID）'),
+          ),
+          const Divider(height: 32),
+          const Text('従業員携帯を受信機にする場合',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const Text(
+            '自分の携帯を受信機にすると、自分のタグを常時最強で受信して'
+            'ゾーン判定を歪めます。自分のタグの Minor を設定すると、'
+            'そのタグは送信対象から外れます（受信中タグの表示には残ります）。',
+            style: TextStyle(fontSize: 12),
+          ),
+          TextField(
+            controller: _ownMinorCtrl,
+            decoration: const InputDecoration(
+                labelText: '自分のタグ Minor（任意・空欄なら未設定）'),
+            keyboardType: TextInputType.number,
+          ),
+          SwitchListTile(
+            title: const Text('自分のタグを送信対象から除外する'),
+            value: _settings.excludeOwnTag,
+            onChanged: (v) async {
+              setState(() => _settings.excludeOwnTag = v);
+              await _saveSettings();
+            },
           ),
           const SizedBox(height: 12),
           OutlinedButton(

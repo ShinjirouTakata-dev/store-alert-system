@@ -36,6 +36,22 @@ class ScanAggregator {
   /// この期間より古い受信は集約対象から外す。
   final Duration retention;
 
+  /// 自分が携帯しているタグの Minor（従業員携帯を受信機にする場合）。
+  /// 受信端末は自分のタグを常時最強で受信するため、そのまま送ると
+  /// ブリッジ側で「この受信機のゾーンに常駐」という誤った判定になる。
+  int? ownMinor;
+
+  /// 自分のタグを送信バッチから除外するか（既定で除外）。
+  /// 表示（latestByTag）には残す：自分のタグが聞こえているか自体は
+  /// 現場での確認に有用なため。
+  bool excludeOwnTag = true;
+
+  bool isOwnTag(TagSighting sighting) =>
+      ownMinor != null && sighting.minor == ownMinor;
+
+  bool _excludedFromBatch(TagSighting sighting) =>
+      excludeOwnTag && isOwnTag(sighting);
+
   final Map<String, List<TagSighting>> _byTag = {};
 
   void add(TagSighting sighting) {
@@ -64,12 +80,14 @@ class ScanAggregator {
   }
 
   /// 送信バッチ用：タグごとに保持期間内の最大RSSIを1件に集約する。
+  /// 自分のタグ（ownMinor 設定時・除外ON時）は含めない。
   List<Map<String, dynamic>> buildBatchReadings() {
     final out = <Map<String, dynamic>>[];
     for (final list in _byTag.values) {
       if (list.isEmpty) continue;
       final strongest =
           list.reduce((a, b) => a.rssi >= b.rssi ? a : b);
+      if (_excludedFromBatch(strongest)) continue;
       out.add(strongest.toJson());
     }
     out.sort((a, b) => (a['minor'] as int).compareTo(b['minor'] as int));
