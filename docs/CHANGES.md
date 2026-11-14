@@ -275,3 +275,38 @@ updates_20261114/
 
 - Shinjiro の中継PC（`C:\register_led_speaker_relay`）へ GitHub 最新版を反映する統合チェックリスト（チェックボックス形式、各項目に期待結果つき）。
 - 流れ：最新取得と relay/ 反映（実 config.json は上書きせず、`webui` セクションと tts の voicevox キーを差分追記）→ config 実値化（スピーカー／DB／管理UIパスワード。既定バインドが 127.0.0.1 になった注意）→ VOICEVOX 起動と `/speakers` 確認 → カメラ受信（8090、Object Analytics と AXIS OS 10.3以上、詳細は CAMERA_SETUP.md へ誘導）→ 再起動後の確認（ドロップ3種が各1回だけ発火、音声が『VOICEVOX Nemoです。』で始まる、VOICEVOX停止時に失敗としてログに残る）→ スマホ実機 → BLEブリッジ（8091）→ キーストア（任意のタイミング）。
+
+---
+
+# 追加対応（2026-11-14 第4弾）— ③ビーコン受信の堅牢化・二重防止・従業員携帯対応
+
+## 項目16: 複数受信機の二重防止（relay/ble_receiver.py）
+
+- 背景：同じビーコンIDを複数のAndroidが同時に拾うと、MAP上の現在位置や滞在が二重になる懸念があった。
+- 変更内容
+  - `ZoneTracker.evaluate` を同一状態に対して冪等化（同一時刻・新規サンプルなしの再評価は候補カウントを進めずイベントも出さない）。従来は ingest 内の「評価＋tick」で同一瞬間の挑戦ゾーンが2回数えられ、confirm_count=2 が実質1バッチで満たされていた（滞在導出テストの想定もこの挙動に依存していたため、あわせて修正）。
+  - `ZoneTracker.add_sample` で同一サンプル（ts・ゾーン・RSSI）を重複保存しない（再送によるゾーン別中央値の偏り防止）。
+  - `BleStore.save_batch` で同一レコード（ts・受信機・ゾーン・タグ・RSSI）を raw_readings／sos_events に重複保存しない。アプリ側リトライ（タイムスタンプ振り直し）でも判定が冪等で滞在が増えないことはテストで担保。
+  - ダッシュボード描画のキー（タグ＝Minor単位で1マーカー、現在ゾーンはタグごとに1つ、滞在はタグ単位で1系列）を `docs/BEACON_DESIGN.md` に明記。
+  - `relay/tests_ble/test_multi_receiver.py`（新規6件）：受信機3台同時受信で位置1件・enter 1件・滞在1件、同一バッチ再送、振り直し再送、受信機2台でのゾーン移動が change 1回だけ、等。
+- 検証結果：relay＋ble テスト **42件全合格**（従来36＋新規6）。
+
+## 項目17: バックグラウンド／サスペンド耐性（beacon_receiver/）
+
+- 背景：受信アプリは画面消灯・バックグラウンドでも受信と送信を継続する必要がある（端末の電源OFFは対象外で合意済み）。また AndroidManifest に FG サービスの `<service>` 宣言自体が無く、Android 14 以降ではサービスが起動できない状態だった。
+- 変更内容
+  - `lib/scan_watchdog.dart`（新規・純粋ロジック）：ranging 結果をハートビートとし、無音12秒超またはエラー終了で ranging の張り直しを促す。単体テスト8件。
+  - `lib/receiver_runtime.dart`（新規）：FGサービス＋ranging＋集約＋送信のライフサイクルを集約。ウォッチドッグ発動で ranging を張り直し、FGサービスが落ちていたら起動し直す。
+  - `ForegroundTaskOptions`：autoRunOnBoot／autoRunOnMyPackageReplaced を有効化。スキャン中だったことを設定に保持し、再起動・プロセス再生成後にアプリを開いた時点でスキャンを自動再開。
+  - AndroidManifest：ForegroundService を `foregroundServiceType="location"`・`stopWithTask="false"` で宣言（プラグインの RestartReceiver による自動再起動が効く）。権限に FOREGROUND_SERVICE_LOCATION と REQUEST_IGNORE_BATTERY_OPTIMIZATIONS を追加。BLUETOOTH_SCAN の neverForLocation は除去（受信結果をゾーン推定に使うため）。
+  - 設定画面に「端末の省電力設定」欄：電池最適化の状態表示と除外リクエスト導線、メーカー独自省電力（Xiaomi等）への注意書き。
+  - `docs/BEACON_RECEIVER_SETUP.md`：電池最適化の除外と自動起動許可を手順に追加し、バックグラウンド動作の仕組みと限界（メーカー独自タスクキラーでプロセスごと終了した場合は次にアプリを開くまでスキャン再開しない、電源OFFは対象外）を明記。
+- 検証結果：`flutter analyze` エラー0、`flutter test` 実施時点 10件合格（項目18のテスト追加後は15件）。Android の実挙動は実機確認が必要（POC判定項目で測定）。
+
+## 項目18: 従業員携帯を受信機にする場合の考慮（beacon_receiver/ ＋設計）
+
+- 背景：受信端末が従業員の携帯だと、その端末は自分のタグを常時最強で受信し続け、自タグのゾーン判定を歪める。
+- 変更内容
+  - 設定に「自分のタグ Minor（任意）」と「自分のタグを送信対象から除外する」（既定ON）を追加。`ScanAggregator` は設定時、自分のタグを送信バッチから外す（表示には「自分のタグ」として残す）。
+  - テスト：集約の自タグ除外3件、設定の保存・復元2件を追加（flutter test 計15件全合格）。
+  - `docs/BEACON_DESIGN.md` とスペースの動線タブに構成の位置づけを追記：携帯の受信データは固定ゾーンの絶対位置ではなく「誰が誰の近くにいるか」の近接情報になること。店舗MAP上のゾーン判定には固定受信機（または固定＋携帯の併用）が前提。受信機は固定端末（中古 Android の流用を含む）が基本で、携帯は補助。近接の活用は仮説として POC で見極める。
