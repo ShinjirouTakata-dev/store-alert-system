@@ -211,3 +211,19 @@ updates_20261114/
 
 - 発見: リポジトリ直下 `.gitignore` の無限定パターン `models/` が `app/lib/models/` にも一致し、`app/lib/models/alert_event.dart` が **Git 管理から漏れていた**（GitHub 上の app/ は単体ではコンパイルできない状態だった）。
 - 修正: パターンを `relay/models/`（relay の TTS モデル置き場）に限定し、`alert_event.dart` を追跡対象へ追加した。他に同パターンで巻き込まれたソースファイルが無いことは確認済み。
+
+---
+
+# 追加変更（2026-11-14 第2弾）— 優先課題のソース対応
+
+## 項目10: TTS合成失敗を「失敗」として扱う（#21 無音ダミーの異常扱い）
+
+- 背景: VOICEVOXエンジン未応答時などに無音ダミーWAVを返し、dispatcher上は成功扱いになっていた。無音のまま「報知できた」ことになるのは危険。
+- あわせて是正: リポジトリの `relay/tts_engine.py` は Kokoro専用の旧版のままで、納品済みの VOICEVOX 対応版が取り込まれていなかった。本項目で VOICEVOX 対応版（固定プレフィックス『VOICEVOX Nemoです。』ルール含む）を正本として取り込んだ。
+- 変更内容
+  - `relay/tts_engine.py`: 合成失敗（VOICEVOX未応答・HTTPエラー・空応答／Kokoroモデル未初期化・生成空）は ERROR ログのうえ None を返す。ダミーWAVでのフォールバックを廃止。VOICEVOX のプレフィックス固定ルールと Kokoro 経路は従来どおり維持。
+  - `relay/dispatcher.py`: synthesize が None の場合は TTS合成失敗として ERROR ログを出し、各スピーカー宛ての結果を失敗として記録する（`_notify_one_speaker` に `audio_failed` を伝播）。ライト報知は継続し、アプリ配信は従来どおりスピーカー処理より先に行うためバンド通知は止めない。
+  - `relay/config.example.json`: tts セクションに `voicevox_url` / `voicevox_speaker` / `voicevox_prefix` を追加。
+  - `relay/tests/test_tts_failure.py`（新規）: VOICEVOX未応答で None・ダミーを作らないこと、プレフィックス付与と二重付与防止、Kokoro未初期化で None、dispatcher への失敗伝播（アプリ配信継続・ライト継続・音声失敗記録）を検証。
+- 検証結果: relay テスト 22件→**27件全合格**（従来22＋新規5）。
+- 残る作業: Shinjiro のPCへの適用と、実音声での確認（エンジン停止状態でテスト報知し、失敗ログが出ること）。

@@ -30,7 +30,10 @@
     "speaker_id": 37,
     "speed": 1.0,
     "sample_rate": 24000,
-    "temp_dir": "./tmp_audio"
+    "temp_dir": "./tmp_audio",
+    "voicevox_url": "http://127.0.0.1:50021",
+    "voicevox_speaker": 10000,
+    "voicevox_prefix": "VOICEVOX Nemoです。"
   },
   "speakers": [
     {

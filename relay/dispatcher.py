@@ -110,8 +110,12 @@ class AlertDispatcher(threading.Thread):
         except Exception:
             log.warning("キュー満杯のため破棄: %s", evt.rule_id)
 
-    def _notify_one_speaker(self, client, action: Dict[str, Any], message: str, wav: Optional[Path]) -> Tuple[bool, Optional[int]]:
-        """1台分の通知。戻り値は (成功可否, アップロードした clip_id)。"""
+    def _notify_one_speaker(self, client, action: Dict[str, Any], message: str, wav: Optional[Path], audio_failed: bool = False) -> Tuple[bool, Optional[int]]:
+        """1台分の通知。戻り値は (成功可否, アップロードした clip_id)。
+
+        audio_failed=True（TTS合成失敗）の場合、音声報知は行わず
+        そのスピーカー宛ての結果を失敗として返す。
+        """
         ok = True
         uploaded_clip: Optional[int] = None
         profile = action.get("axis_profile")
@@ -132,7 +136,11 @@ class AlertDispatcher(threading.Thread):
                 ):
                     ok = False
 
-        if action.get("play_audio", True) and message and wav is not None:
+        if action.get("play_audio", True) and message and audio_failed:
+            # 合成失敗を「音声なしの成功」で済ませない。失敗として記録する。
+            log.error("音声合成失敗のため、このスピーカーへの音声報知は失敗扱い")
+            ok = False
+        elif action.get("play_audio", True) and message and wav is not None:
             clip_id = client.upload_audio(wav)
             if clip_id is not None:
                 uploaded_clip = clip_id
@@ -212,8 +220,19 @@ class AlertDispatcher(threading.Thread):
         self._publish_to_apps(event, rule, action)
 
         wav: Optional[Path] = None
+        tts_failed = False
         if action.get("play_audio", True) and event.message and targets:
             wav = self.tts.synthesize(event.message)
+            if wav is None:
+                # 合成失敗（エンジン未応答・モデル未配置・ダミー行き）は
+                # 失敗として扱う。ライト報知とアプリ配信は継続し、
+                # スピーカー宛ての結果だけを失敗として記録する。
+                tts_failed = True
+                log.error(
+                    "TTS合成失敗 rule=%s: 音声なしで報知を継続し、"
+                    "スピーカー結果は失敗として記録します",
+                    event.rule_id,
+                )
 
         # --- スピーカー通知（並列） ---
         # action.cleanup_clips=true の場合、前回分の MediaClip を先に消して
@@ -231,7 +250,8 @@ class AlertDispatcher(threading.Thread):
                 except Exception as e:
                     log.warning("MediaClip事前削除失敗 %s: %s", sid, e)
             futures[sid] = self._executor.submit(
-                self._notify_one_speaker, client, action, event.message, wav
+                self._notify_one_speaker, client, action, event.message, wav,
+                tts_failed,
             )
 
         for sid, fut in futures.items():
