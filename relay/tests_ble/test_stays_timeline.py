@@ -52,12 +52,13 @@ def batch(zone, ts, rssi=-50):
 def drive_enter_change_exit(bridge):
     """entrance 入室 → register へ移動 → 退室、のイベント列を作る。
 
-    ingest は evaluate + tick で2回評価するため、register の初回バッチ
-    （entrance のサンプルが20秒ウィンドウから外れた時点）で change する。
+    change の確定には「別の評価ラウンドで confirm_count 回連続で勝つ」
+    ことが必要（同一状態の再評価は冪等で、候補カウントを進めない）。
+    register の初回バッチで候補が立ち、2回目のバッチで change する。
     """
     bridge.ingest(batch("entrance", NOW))            # enter entrance
-    bridge.ingest(batch("register", NOW + 25))       # change register
-    bridge.ingest(batch("register", NOW + 26))       # register 継続
+    bridge.ingest(batch("register", NOW + 25))       # 候補 (count=1)
+    bridge.ingest(batch("register", NOW + 26))       # change register
     bridge.current(now=NOW + 80)                     # 45秒途絶 → exit
 
 
@@ -83,8 +84,8 @@ def test_stays_endpoint(tmp_path):
         assert status == 200
         stays = res["stays"]
         assert [s["zone"] for s in stays] == ["entrance", "register"]
-        assert stays[0]["duration_sec"] == 25.0
-        assert stays[1]["duration_sec"] == 55.0
+        assert stays[0]["duration_sec"] == 26.0
+        assert stays[1]["duration_sec"] == 54.0
         assert stays[0]["holder"] == "従業員A"
         assert stays[1]["exited_at"] is not None
 

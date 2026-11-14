@@ -67,11 +67,18 @@ class ZoneTracker:
         self._candidate: dict[str, str | None] = {}
         self._candidate_count: dict[str, int] = {}
         self._last_seen: dict[str, float] = {}
+        # (tag -> (evaluated_at, sample_count)) for evaluate() idempotency.
+        self._last_eval: dict[str, tuple[float, int]] = {}
 
     # -- data in ------------------------------------------------------
     def add_sample(self, tag: str, zone: str, rssi: float, ts: float) -> None:
         samples = self._samples.setdefault(tag, [])
-        samples.append((ts, zone, float(rssi)))
+        entry = (ts, zone, float(rssi))
+        # Exact duplicate (a re-sent batch carries identical samples):
+        # storing it again would bias the median toward the duplicated
+        # receiver and serves no purpose.
+        if entry not in samples:
+            samples.append(entry)
         cutoff = ts - self.window_sec
         self._samples[tag] = [s for s in samples if s[0] >= cutoff]
         self._last_seen[tag] = max(self._last_seen.get(tag, ts), ts)
@@ -97,7 +104,20 @@ class ZoneTracker:
         return self._current.get(tag)
 
     def evaluate(self, tag: str, now: float) -> list[dict]:
-        """Return zone events (enter / change / exit) for this tag."""
+        """Return zone events (enter / change / exit) for this tag.
+
+        Idempotent for an unchanged state: calling evaluate() again at
+        the same timestamp with no new samples returns no events and
+        does not advance the hysteresis candidate counter. ingest()
+        evaluates each reported tag and then ticks all tags at the same
+        timestamp; without this guard a challenger zone would be counted
+        twice for a single moment, and duplicate zone events could be
+        emitted when several receivers report the same tag at once.
+        """
+        state_key = (now, len(self._samples.get(tag, [])))
+        if self._last_eval.get(tag) == state_key:
+            return []
+        self._last_eval[tag] = state_key
         events: list[dict] = []
         last_seen = self._last_seen.get(tag)
         current = self._current.get(tag)
@@ -190,6 +210,9 @@ class BleStore:
                 );
                 """)
 
+    def _exists(self, sql: str, params: tuple) -> bool:
+        return self._conn.execute(sql, params).fetchone() is not None
+
     def save_batch(self, receiver_id: str, zone_id: str, ts: float,
                    readings: list[dict]) -> list[str]:
         tags: list[str] = []
@@ -197,15 +220,32 @@ class BleStore:
             for r in readings:
                 tag = tag_key(r.get("uuid"), r.get("major"), r.get("minor"))
                 tags.append(tag)
+                rssi = _to_int(r.get("rssi"))
+                # Ingest-side dedup: an exact re-send of the same batch
+                # (receiver retry after a timeout, where the first POST
+                # actually succeeded) must not duplicate raw rows or SOS
+                # records. Identity = (ts, receiver_id, zone_id, tag,
+                # rssi). The tag is still returned so the tracker path
+                # runs; ZoneTracker dedups identical samples itself.
+                if self._exists(
+                        "SELECT 1 FROM raw_readings WHERE ts=? "
+                        "AND receiver_id IS ? AND zone_id IS ? "
+                        "AND tag_key=? AND rssi IS ? LIMIT 1",
+                        (ts, receiver_id, zone_id, tag, rssi)):
+                    continue
                 self._conn.execute(
                     "INSERT INTO raw_readings"
                     " (ts, receiver_id, zone_id, tag_key, uuid, major, minor,"
                     "  rssi, emergency) VALUES (?,?,?,?,?,?,?,?,?)",
                     (ts, receiver_id, zone_id, tag,
                      str(r.get("uuid", "")), _to_int(r.get("major")),
-                     _to_int(r.get("minor")), _to_int(r.get("rssi")),
+                     _to_int(r.get("minor")), rssi,
                      1 if r.get("emergency") else 0))
-                if r.get("emergency"):
+                if r.get("emergency") and not self._exists(
+                        "SELECT 1 FROM sos_events WHERE ts=? "
+                        "AND receiver_id IS ? AND zone_id IS ? "
+                        "AND tag_key=? LIMIT 1",
+                        (ts, receiver_id, zone_id, tag)):
                     self._conn.execute(
                         "INSERT INTO sos_events (ts, receiver_id, zone_id,"
                         " tag_key) VALUES (?,?,?,?)",
