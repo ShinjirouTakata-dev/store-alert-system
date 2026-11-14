@@ -3,15 +3,19 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
+import os
+import secrets
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from flask import (
     Flask,
+    Response,
     flash,
     redirect,
     render_template,
@@ -28,6 +32,38 @@ log = logging.getLogger("relay.web")
 _store: Optional[ConfigStore] = None
 _app: Optional[Flask] = None
 
+# config.example.json のプレースホルダは「未設定」として扱う
+_PASSWORD_PLACEHOLDERS = {"", "CHANGE_ME"}
+
+
+def _webui_settings(raw: Dict[str, Any]) -> Tuple[str, Optional[str], str]:
+    """管理 Web UI の (ユーザー名, パスワード or None, secret_key) を決める。
+
+    優先順位: 環境変数 > config の webui セクション。
+    パスワード未設定（空 / CHANGE_ME プレースホルダ含む）の場合は None を
+    返し、呼び出し側で強い警告を出す（認証なしで起動してしまうため）。
+    secret_key 未設定時は起動ごとにランダム生成する（固定文字列は使わない）。
+    """
+    webui = raw.get("webui") or {}
+    username = str(webui.get("username") or "admin")
+    password = os.environ.get("RELAY_WEBUI_PASSWORD") or str(
+        webui.get("password") or ""
+    )
+    if password in _PASSWORD_PLACEHOLDERS:
+        password = None
+    secret = os.environ.get("RELAY_WEBUI_SECRET_KEY") or str(
+        webui.get("secret_key") or ""
+    )
+    if not secret:
+        secret = secrets.token_hex(32)
+        log.warning(
+            "Web UI の secret_key が未設定のため起動ごとにランダム生成します"
+            "（セッションは再起動で無効化されます）。"
+            "固定する場合は config の webui.secret_key か環境変数 "
+            "RELAY_WEBUI_SECRET_KEY を設定してください。"
+        )
+    return username, password, secret
+
 
 def create_app(config_path: str | Path) -> Flask:
     global _store, _app
@@ -37,9 +73,38 @@ def create_app(config_path: str | Path) -> Flask:
         template_folder=str(base / "templates"),
         static_folder=str(base / "static"),
     )
-    app.secret_key = "store-alert-relay-ce-ui-change-me-in-production"
     _store = ConfigStore(config_path)
     _app = app
+
+    username, password, secret = _webui_settings(_store.raw())
+    app.secret_key = secret
+
+    if password is not None:
+
+        @app.before_request
+        def _require_basic_auth():
+            auth = request.authorization
+            if (
+                auth is None
+                or not hmac.compare_digest(auth.username or "", username)
+                or not hmac.compare_digest(auth.password or "", password)
+            ):
+                return Response(
+                    "管理 Web UI には認証が必要です",
+                    status=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Store Alert Relay"'},
+                )
+            return None
+
+        log.info("管理 Web UI: パスワード認証を有効化しました (user=%s)", username)
+    else:
+        log.warning(
+            "【警告】管理 Web UI のパスワードが未設定のため、認証なしで起動します。"
+            "config の webui.password（プレースホルダ CHANGE_ME 以外）か "
+            "環境変数 RELAY_WEBUI_PASSWORD を必ず設定してください。"
+            "この状態で 127.0.0.1 以外へバインドすると LAN 内の誰でも"
+            "設定（認証情報含む）を編集できます。"
+        )
 
     @app.context_processor
     def inject_now():
@@ -235,7 +300,7 @@ def create_app(config_path: str | Path) -> Flask:
                 "max_queue_size": int(request.form.get("max_queue_size") or 50),
                 "cooldown_sec": float(request.form.get("cooldown_sec") or 3),
                 "web_port": int(request.form.get("web_port") or 8080),
-                "web_host": request.form.get("web_host") or "0.0.0.0",
+                "web_host": request.form.get("web_host") or "127.0.0.1",
                 "config_reload_on_sighup": True,
             }
             tts = _store.get_section("tts") or {}
@@ -261,7 +326,7 @@ def create_app(config_path: str | Path) -> Flask:
         system.setdefault("cooldown_sec", 3)
         system.setdefault("max_queue_size", 50)
         system.setdefault("web_port", 8080)
-        system.setdefault("web_host", "0.0.0.0")
+        system.setdefault("web_host", "127.0.0.1")
         tts = _store.get_section("tts") or {}
         tts.setdefault("model_type", "kokoro")
         tts.setdefault("model_dir", "./models/kokoro-multi-lang-v1_0")
@@ -410,13 +475,13 @@ def _parse_rule(form) -> Dict[str, Any]:
     }
 
 
-def run_web_server(config_path: str | Path, host: str = "0.0.0.0", port: int = 8080) -> None:
+def run_web_server(config_path: str | Path, host: str = "127.0.0.1", port: int = 8080) -> None:
     app = create_app(config_path)
     log.info("設定Web UI 起動: http://%s:%s/", host if host != "0.0.0.0" else "本機", port)
     app.run(host=host, port=port, threaded=True, use_reloader=False)
 
 
-def start_web_in_thread(config_path: str | Path, host: str = "0.0.0.0", port: int = 8080) -> threading.Thread:
+def start_web_in_thread(config_path: str | Path, host: str = "127.0.0.1", port: int = 8080) -> threading.Thread:
     t = threading.Thread(
         target=run_web_server,
         args=(config_path, host, port),

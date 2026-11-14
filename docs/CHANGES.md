@@ -227,3 +227,16 @@ updates_20261114/
   - `relay/tests/test_tts_failure.py`（新規）: VOICEVOX未応答で None・ダミーを作らないこと、プレフィックス付与と二重付与防止、Kokoro未初期化で None、dispatcher への失敗伝播（アプリ配信継続・ライト継続・音声失敗記録）を検証。
 - 検証結果: relay テスト 22件→**27件全合格**（従来22＋新規5）。
 - 残る作業: Shinjiro のPCへの適用と、実音声での確認（エンジン停止状態でテスト報知し、失敗ログが出ること）。
+
+## 項目11: 管理Web UI（:8080）の保護・ソース側（#22）
+
+- 背景: Flask管理UIが 0.0.0.0:8080 で認証なし、secret_key固定文字列だった。config の実値化は Shinjiro 側作業のため、ここではソース側の仕組みのみ実装。
+- 変更内容
+  - `relay/webapp.py`:
+    - バインド既定を 127.0.0.1 に変更（`run_web_server` / `start_web_in_thread` のデフォルト、システム設定フォームのデフォルト）。あわせて `relay/main.py` の `system.web_host` デフォルトも 127.0.0.1 に変更。
+    - パスワード認証（HTTP Basic）を追加。設定は config の `webui` セクション（`username` 既定 admin、`password`）、環境変数 `RELAY_WEBUI_PASSWORD` が優先。パスワード未設定（空・プレースホルダ `CHANGE_ME`）の場合は認証なしで起動するが、起動時に強い警告ログを出す。
+    - `secret_key` の固定文字列を廃止。環境変数 `RELAY_WEBUI_SECRET_KEY` > config `webui.secret_key` > 起動ごとのランダム生成（＋警告ログ）の順で決める。
+  - `relay/config.example.json`: `system.web_host` を 127.0.0.1 に変更し、`webui` セクション（password は `CHANGE_ME` プレースホルダ、secret_key は空）を追加。
+  - `relay/tests/test_webapp_auth.py`（新規）: 未設定時は 200＋警告、設定時は未認証 401・誤パスワード 401・正認証 200、環境変数の優先、secret_key のランダム性を検証。
+- 検証結果: relay テスト 27件→**32件全合格**（従来27＋新規5）。
+- 残る作業（Shinjiro 側）: 本番 config.json の実値化（webui.password の設定、スピーカー／DB等の実値）。LAN内から管理したい場合のみ web_host を変更し、その場合は必ずパスワード設定とセットで行う。

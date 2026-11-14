@@ -273,7 +273,7 @@ def main() -> None:
     )
 
     web_enabled = bool(cfg.get("system", "web_enabled", default=True)) and not args.no_web
-    web_host = str(cfg.get("system", "web_host", default="0.0.0.0"))
+    web_host = str(cfg.get("system", "web_host", default="127.0.0.1"))
     web_port = int(args.web_port or cfg.get("system", "web_port", default=8080) or 8080)
 
     if web_enabled:

@@ -5,11 +5,16 @@
     "max_queue_size": 50,
     "cooldown_sec": 3,
     "config_reload_on_sighup": true,
-    "web_host": "0.0.0.0",
+    "web_host": "127.0.0.1",
     "web_port": 8080,
     "web_enabled": true,
     "speaker_parallel_workers": 4,
     "speaker_timeout_sec": 15
+  },
+  "webui": {
+    "username": "admin",
+    "password": "CHANGE_ME",
+    "secret_key": ""
   },
   "app_hub": {
     "enabled": true,
