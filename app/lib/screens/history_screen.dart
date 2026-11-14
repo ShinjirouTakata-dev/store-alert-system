@@ -19,8 +19,7 @@ class HistoryScreen extends StatelessWidget {
           if (ws.history.isNotEmpty)
             TextButton(
               onPressed: () {
-                ws.history.clear();
-                ws.notifyListeners();
+                ws.clearHistory();
               },
               child: const Text('クリア', style: TextStyle(color: AppTheme.textSecondary)),
             ),

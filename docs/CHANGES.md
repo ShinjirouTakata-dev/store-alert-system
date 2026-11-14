@@ -172,3 +172,42 @@ updates_20261114/
 
 - 通知 JSON スキーマ（relay↔app）と config.json の形式互換は維持している（config は任意キーの追加のみ）。
 - APK ビルド自体は本作業の対象外（環境要因で当環境では未実施）。
+
+---
+
+# 追補（2026-11-14）— GitHub リポジトリ上で直接実施した 2 件
+
+対象: `app/`（store_alert_app）。本追補は上記「上書き配置」方式ではなく、GitHub リポジトリ（store-alert-system）の正本へ直接コミットした変更。
+
+## 項目8: event_id 重複排除
+
+- 背景: 再接続時に中継が同じイベントを再送すると、通知と履歴が二重になる問題があった（レビュー時の既知の不足点）。
+- 変更内容
+  - 新規 `lib/services/seen_event_cache.dart`: 処理済み event_id を保持する純粋ロジック `SeenEventCache`。
+    - `checkAndMark(eventId)`: 未処理なら記録して true、処理済みなら false。
+    - 上限は直近 **500件**（FIFO で古いものから捨てる。捨てられた ID は再送されれば新規として通る）。
+    - event_id が空（中継が ID を付けていないアラート）は常に通し、記録もしない（正規の報知を落とさないため）。
+  - `lib/services/ws_service.dart`: `_pushAlert()` の先頭で判定し、重複なら通知（パルス発火）も履歴追加もせずに打ち切る。
+  - 項目9の履歴復元と連動: 起動時に復元した履歴の event_id は処理済みとして記録するため、再起動後の中継再送でも二重処理しない。
+- 対象ファイル: `lib/services/seen_event_cache.dart`（新規）、`lib/services/ws_service.dart`
+- 検証結果: 単体テスト（初回通過／2回目を弾く／IDなしは常に通る／上限超過で古い ID が再び通る）＋ WsService 統合テスト（同一 event_id 再送で履歴1件・パルス1回）合格。
+- 残る実機確認事項: 中継の再起動・再接続を挟んだ実運用で、再送シナリオが想定どおり抑止されるか。
+
+## 項目9: 履歴の永続化
+
+- 背景: 履歴はメモリ上の100件のみで、アプリ再起動で消えていた（レビュー時の既知の不足点）。
+- 変更内容
+  - 新規 `lib/services/history_store.dart`: `AlertHistoryStore`。履歴（最大100件）を JSON 化して **SharedPreferences**（キー `alert_history_v1`、既存依存を流用）へ保存。
+    - encode / decode は純粋関数に分離しテスト可能にした。保存データが破損・想定外の場合は空の履歴で開始し、起動を妨げない（個別レコードの破損はそのレコードだけスキップ）。
+  - `lib/models/alert_event.dart`: 保存用に `toJson()` を追加（`fromJson` と対の形式。timestamp は秒単位、色は `#RRGGBB`）。
+  - `lib/services/ws_service.dart`: `loadHistory()`（復元）を追加し、アラート受信のたびに履歴を保存（ベストエフォート、失敗しても受信処理は継続）。履歴画面のクリアは `clearHistory()` 経由にし、保存データも消すよう統一。
+  - `lib/main.dart`: 起動時に接続に先立って `loadHistory()` を呼ぶ。
+  - `lib/screens/history_screen.dart`: クリア操作を `ws.clearHistory()` に変更（付随して `notifyListeners` の直接呼び出しに関する警告2件も解消）。
+- 対象ファイル: `lib/services/history_store.dart`（新規）、`lib/models/alert_event.dart`、`lib/services/ws_service.dart`、`lib/main.dart`、`lib/screens/history_screen.dart`、`test/alert_history_test.dart`（新規）
+- 検証結果: 保存→復元ラウンドトリップ、破損データ時の空開始、上限100件での切り詰め、WsService 経由の「受信→保存→再起動相当の復元」を単体・統合テストで確認。`flutter analyze` エラー0件、`flutter test` **17件すべて合格**（従来5件＋新規12件）。
+- 残る実機確認事項: 実機での再起動後に履歴が残ること、長期運用で SharedPreferences の肥大化がないこと（上限100件のため想定小）。
+
+## 付随修正: .gitignore の `models/` が app のソースを巻き込んでいた問題
+
+- 発見: リポジトリ直下 `.gitignore` の無限定パターン `models/` が `app/lib/models/` にも一致し、`app/lib/models/alert_event.dart` が **Git 管理から漏れていた**（GitHub 上の app/ は単体ではコンパイルできない状態だった）。
+- 修正: パターンを `relay/models/`（relay の TTS モデル置き場）に限定し、`alert_event.dart` を追跡対象へ追加した。他に同パターンで巻き込まれたソースファイルが無いことは確認済み。

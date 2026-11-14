@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/alert_event.dart';
+import 'history_store.dart';
+import 'seen_event_cache.dart';
 import 'settings_service.dart';
 
 enum ConnectionState { disconnected, connecting, connected, error }
@@ -39,6 +41,9 @@ class WsService extends ChangeNotifier {
     return Duration(milliseconds: capped + jitterMs);
   }
 
+  /// 処理済み event_id（重複排除）。再接続時の中継再送で二重通知にしない
+  final SeenEventCache _seenEvents = SeenEventCache();
+
   ConnectionState state = ConnectionState.disconnected;
   String? lastError;
   final List<AlertEvent> history = [];
@@ -53,6 +58,31 @@ class WsService extends ChangeNotifier {
   WsService(this.settings);
 
   bool get isConnected => state == ConnectionState.connected;
+
+  /// 起動時に保存済み履歴を復元する（main から接続前に呼ぶ）。
+  /// 復元した履歴の event_id は処理済みとして記録し、再起動後に中継が
+  /// 同じイベントを再送してきても二重に処理しない。
+  /// 読み込みに失敗しても空の履歴のまま開始する（起動を妨げない）。
+  Future<void> loadHistory() async {
+    final restored = await AlertHistoryStore.load();
+    if (restored.isEmpty) return;
+    history
+      ..clear()
+      ..addAll(restored);
+    _seenEvents.markAll(restored.map((e) => e.eventId));
+    notifyListeners();
+  }
+
+  /// 履歴をクリアし、保存データも消す（履歴画面のクリア操作用）。
+  Future<void> clearHistory() async {
+    history.clear();
+    notifyListeners();
+    await AlertHistoryStore.clear();
+  }
+
+  /// テスト用: 受信メッセージ処理を直接呼ぶ
+  @visibleForTesting
+  void debugHandleRawMessage(String raw) => _onMessage(raw);
 
   Future<void> connect() async {
     await disconnect();
@@ -131,6 +161,12 @@ class WsService extends ChangeNotifier {
   }
 
   void _pushAlert(AlertEvent event) {
+    // event_id 重複排除: 処理済みのイベントは通知も履歴追加もしない。
+    // event_id が無いアラートは従来どおり処理する（落とさない）。
+    if (!_seenEvents.checkAndMark(event.eventId)) {
+      debugPrint('WS duplicate alert skipped: ${event.eventId}');
+      return;
+    }
     latestAlert = event;
     lastAlertAt = DateTime.now();
     history.insert(0, event);
@@ -139,6 +175,12 @@ class WsService extends ChangeNotifier {
     }
     pulseTick.value++;
     notifyListeners();
+    _persistHistory();
+  }
+
+  /// 履歴の永続化（ベストエフォート。失敗しても受信処理は止めない）
+  void _persistHistory() {
+    unawaited(AlertHistoryStore.save(history).catchError((_) {}));
   }
 
   /// デモ用：ローカルで疑似アラートを発生

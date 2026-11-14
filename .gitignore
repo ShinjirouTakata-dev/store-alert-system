@@ -17,7 +17,9 @@ drop/inbox/*
 drop/success/*
 drop/error/*
 config_backups/
-models/
+# relay の TTS モデル置き場のみ対象（無限定の models/ だと
+# app/lib/models/ のソースまで巻き込んでしまうためパスで限定する）
+relay/models/
 
 # ---- Flutter / Dart ----
 .dart_tool/

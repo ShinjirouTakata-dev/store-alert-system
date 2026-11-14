@@ -32,6 +32,8 @@ void main() async {
   ForegroundTaskService.init();
 
   final ws = WsService(settings);
+  // 前回までの履歴を復元してから接続する（再起動しても履歴が残る）
+  await ws.loadHistory();
   await ForegroundTaskService.start();
   ws.addListener(() {
     ForegroundTaskService.updateConnectionState(
