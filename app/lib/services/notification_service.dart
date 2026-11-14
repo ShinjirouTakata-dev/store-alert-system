@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show Color;
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -35,11 +36,27 @@ class AlertBands {
   static String? labelFor(AlertBand band) {
     switch (band) {
       case AlertBand.emergency:
-        return '';
+        return '【緊急】';
       case AlertBand.warning:
-        return '';
+        return '【注意】';
       case AlertBand.normal:
         return null;
+    }
+  }
+
+  /// 帯ごとのアクセントカラー（スマホ側の通知シェードでアイコンと
+  /// アプリ名がこの色で着色される。緊急帯は colorized で通知の
+  /// 背景自体も寄せる）。
+  /// バンド側の背景色はファームウェア描画のため変更できない。バンドで
+  /// 色を伝える手段はラベル文言とアイコンのみ、が前提。
+  static Color colorFor(AlertBand band) {
+    switch (band) {
+      case AlertBand.emergency:
+        return const Color(0xFFD32F2F);
+      case AlertBand.warning:
+        return const Color(0xFFF9A825);
+      case AlertBand.normal:
+        return const Color(0xFF616161);
     }
   }
 }
@@ -182,6 +199,10 @@ class NotificationService {
           _channelEmergency,
           '店舗報知（緊急）',
           channelDescription: '優先度80以上の緊急報知。アラーム音＋再通知あり',
+          icon: '@drawable/ic_stat_muse',
+          largeIcon: const DrawableResourceAndroidBitmap('@drawable/ic_app_icon'),
+          color: AlertBands.colorFor(AlertBand.emergency),
+          colorized: true,
           importance: Importance.max,
           priority: Priority.max,
           category: AndroidNotificationCategory.alarm,
@@ -199,6 +220,9 @@ class NotificationService {
           _channelWarning,
           '店舗報知（注意）',
           channelDescription: '優先度40〜79の注意報知',
+          icon: '@drawable/ic_stat_muse',
+          largeIcon: const DrawableResourceAndroidBitmap('@drawable/ic_app_icon'),
+          color: AlertBands.colorFor(AlertBand.warning),
           importance: Importance.high,
           priority: Priority.high,
           playSound: true,
@@ -214,6 +238,9 @@ class NotificationService {
           _channelNormal,
           '店舗報知（通常）',
           channelDescription: '優先度40未満の通常報知',
+          icon: '@drawable/ic_stat_muse',
+          largeIcon: const DrawableResourceAndroidBitmap('@drawable/ic_app_icon'),
+          color: AlertBands.colorFor(AlertBand.normal),
           importance: Importance.high,
           priority: Priority.high,
           playSound: true,

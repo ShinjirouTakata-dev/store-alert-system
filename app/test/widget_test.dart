@@ -88,9 +88,14 @@ void main() {
     });
 
     test('帯ラベル: 緊急と注意のみ付与', () {
-      expect(AlertBands.labelFor(AlertBand.emergency), '');
-      expect(AlertBands.labelFor(AlertBand.warning), '');
+      expect(AlertBands.labelFor(AlertBand.emergency), '【緊急】');
+      expect(AlertBands.labelFor(AlertBand.warning), '【注意】');
       expect(AlertBands.labelFor(AlertBand.normal), isNull);
+    });
+
+    test('帯カラー: 帯ごとに異なる', () {
+      final colors = AlertBand.values.map(AlertBands.colorFor).toSet();
+      expect(colors.length, AlertBand.values.length);
     });
   });
 }
