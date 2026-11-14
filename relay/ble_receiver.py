@@ -11,7 +11,10 @@ and exposes the current positions as JSON.
            {receiver_id, zone_id, timestamp,
             readings: [{uuid, major, minor, rssi, emergency?}]}
         -> this bridge (SQLite: ble_history.db)
-        -> GET  /current  -> [{tag, minor, holder, role, zone, updated_at}]
+        -> GET  /current   -> [{tag, minor, holder, role, zone, updated_at}]
+        -> GET  /stays     -> zone stay history (derived from zone_events)
+        -> GET  /timeline  -> one tag's route: stay segments + zone events
+           (dashboard APIs; same token auth; see docs/BEACON_DESIGN.md)
 
 Usage (on the relay PC):
     set BLE_BRIDGE_TOKEN=<a long random token>
@@ -226,6 +229,58 @@ class BleStore:
                 f"SELECT COUNT(*) AS c FROM {table}").fetchone()
         return int(row["c"])
 
+    def zone_events(self, tag: str | None = None,
+                    until: float | None = None) -> list[dict]:
+        """zone_events を時刻順に返す（滞在導出の元データ）。"""
+        sql = "SELECT ts, tag_key, type, zone_id, prev_zone FROM zone_events"
+        conds, params = [], []
+        if tag:
+            conds.append("tag_key = ?")
+            params.append(tag)
+        if until is not None:
+            conds.append("ts <= ?")
+            params.append(until)
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY ts, id"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def known_tags(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT tag_key FROM zone_events").fetchall()
+        return [r["tag_key"] for r in rows]
+
+
+def build_stays(events: list[dict]) -> list[dict]:
+    """enter/change/exit のイベント列から滞在（stay）区間を導出する。
+
+    1滞在 = enter または change で始まり、次の change / exit で閉じる区間。
+    まだ閉じていない滞在は exited_at=None（滞在中）。
+    """
+    stays: list[dict] = []
+    open_stay: dict | None = None
+    for e in events:
+        etype = e["type"]
+        if etype == "enter":
+            open_stay = {"zone": e["zone_id"], "entered_at": e["ts"]}
+        elif etype == "change":
+            if open_stay is not None:
+                open_stay["exited_at"] = e["ts"]
+                stays.append(open_stay)
+            open_stay = {"zone": e["zone_id"], "entered_at": e["ts"]}
+        elif etype == "exit":
+            if open_stay is not None:
+                open_stay["exited_at"] = e["ts"]
+                stays.append(open_stay)
+                open_stay = None
+    if open_stay is not None:
+        open_stay["exited_at"] = None
+        stays.append(open_stay)
+    return stays
+
 
 def _to_int(v):
     try:
@@ -299,6 +354,74 @@ class BleBridge:
             })
         return out
 
+    # -- dashboard history APIs ----------------------------------------
+    def _resolve_tags(self, tag: str | None,
+                      minor: int | None) -> list[str]:
+        if tag:
+            return [tag]
+        tags = self.store.known_tags()
+        if minor is not None:
+            tags = [t for t in tags if minor_of(t) == minor]
+        return sorted(tags)
+
+    def stays(self, tag: str | None = None, minor: int | None = None,
+              since: float | None = None,
+              until: float | None = None) -> list[dict]:
+        """ゾーン滞在履歴。zone_events から滞在区間を導出して返す。
+
+        since/until は UNIX 秒。区間が窓と少しでも重なる滞在を含み、
+        duration_sec は窓に合わせて切り取った秒数。
+        """
+        end_bound = until if until is not None else time.time()
+        out: list[dict] = []
+        for t in self._resolve_tags(tag, minor):
+            events = self.store.zone_events(tag=t, until=end_bound)
+            holder = self.holder_for(t)
+            for s in build_stays(events):
+                entered = s["entered_at"]
+                exited = s["exited_at"]
+                eff_exit = exited if exited is not None else end_bound
+                if since is not None and eff_exit < since:
+                    continue
+                if until is not None and entered > until:
+                    continue
+                start = max(entered, since) if since is not None else entered
+                duration = max(0.0, eff_exit - start)
+                out.append({
+                    "tag": t, "minor": minor_of(t),
+                    "holder": holder["name"], "role": holder["role"],
+                    "zone": s["zone"],
+                    "entered_at": entered,
+                    "exited_at": exited,
+                    "duration_sec": round(duration, 1),
+                })
+        out.sort(key=lambda s: s["entered_at"])
+        return out
+
+    def timeline(self, tag: str | None = None, minor: int | None = None,
+                 since: float | None = None,
+                 until: float | None = None) -> dict | None:
+        """1タグ分の時系列経路（滞在区間＋ゾーンイベント）。"""
+        tags = self._resolve_tags(tag, minor)
+        if not tags:
+            return None
+        t = tags[0]
+        holder = self.holder_for(t)
+        end_bound = until if until is not None else time.time()
+        events = self.store.zone_events(tag=t, until=end_bound)
+        if since is not None:
+            events = [e for e in events if e["ts"] >= since]
+        return {
+            "tag": t, "minor": minor_of(t),
+            "holder": holder["name"], "role": holder["role"],
+            "segments": self.stays(tag=t, since=since, until=until),
+            "events": [
+                {"timestamp": e["ts"], "type": e["type"],
+                 "zone": e["zone_id"], "prev_zone": e["prev_zone"]}
+                for e in events
+            ],
+        }
+
 
 # --------------------------------------------------------------------------
 # HTTP transport
@@ -328,16 +451,53 @@ def make_handler(bridge: BleBridge, token: str):
             self.end_headers()
             self.wfile.write(body)
 
+        def _history_params(self):
+            qs = parse_qs(urlparse(self.path).query)
+
+            def _f(*names):
+                for n in names:
+                    v = qs.get(n, [None])[0]
+                    if v is not None:
+                        try:
+                            return float(v)
+                        except ValueError:
+                            return None
+                return None
+
+            def _i(name):
+                v = qs.get(name, [None])[0]
+                try:
+                    return int(v) if v is not None else None
+                except ValueError:
+                    return None
+
+            return {
+                "tag": qs.get("tag", [None])[0],
+                "minor": _i("minor"),
+                "since": _f("from", "since"),
+                "until": _f("to", "until"),
+            }
+
         def do_GET(self):
             path = urlparse(self.path).path
             if path == "/health":
                 self._send_json(200, {"ok": True})
                 return
-            if path == "/current":
+            if path in ("/current", "/stays", "/timeline"):
                 if not self._authorized():
                     self._send_json(403, {"error": "forbidden"})
                     return
-                self._send_json(200, {"positions": bridge.current()})
+                if path == "/current":
+                    self._send_json(200, {"positions": bridge.current()})
+                elif path == "/stays":
+                    self._send_json(
+                        200, {"stays": bridge.stays(**self._history_params())})
+                else:
+                    result = bridge.timeline(**self._history_params())
+                    if result is None:
+                        self._send_json(404, {"error": "tag not found"})
+                    else:
+                        self._send_json(200, result)
                 return
             self._send_json(404, {"error": "not found"})
 
