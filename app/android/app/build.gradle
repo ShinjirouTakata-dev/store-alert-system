@@ -5,6 +5,17 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+// リリース署名: android/key.properties（Git管理外）があれば本番署名、
+// 無ければデバッグ署名にフォールバックする。キーストアの作り方は
+// リポジトリの docs/KEYSTORE.md、雛形は android/key.properties.example。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+} else {
+    println "警告: key.properties が無いため、リリースビルドはデバッグ署名になります（正式配布前に docs/KEYSTORE.md の手順で本番署名を設定してください）"
+}
+
 android {
     namespace = "com.store.alert.store_alert_app"
     compileSdk = flutter.compileSdkVersion
@@ -30,11 +41,19 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        release {
+            keyAlias = keystoreProperties['keyAlias']
+            keyPassword = keystoreProperties['keyPassword']
+            storeFile = keystoreProperties['storeFile'] ? file(keystoreProperties['storeFile']) : null
+            storePassword = keystoreProperties['storePassword']
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            // key.properties がある場合は本番署名、無い場合はデバッグ署名。
+            signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

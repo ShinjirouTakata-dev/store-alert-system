@@ -4,6 +4,11 @@ relay/config.json
 .env
 *.local
 
+# ---- Android signing (local only, never commit) ----
+**/key.properties
+*.jks
+*.keystore
+
 # ---- Python ----
 __pycache__/
 *.pyc

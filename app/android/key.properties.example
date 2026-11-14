@@ -1,0 +1,8 @@
+# リリース署名の設定サンプル。
+# このファイルを key.properties にコピーし、実値を記入して使う。
+# key.properties 本体とキーストア（*.jks）は Git 管理外（.gitignore 済み）。
+# パスワードは絶対にリポジトリへコミットしないこと。手順は docs/KEYSTORE.md。
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyPassword=CHANGE_ME_KEY_PASSWORD
+keyAlias=upload
+storeFile=upload-keystore.jks

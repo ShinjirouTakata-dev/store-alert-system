@@ -240,3 +240,14 @@ updates_20261114/
   - `relay/tests/test_webapp_auth.py`（新規）: 未設定時は 200＋警告、設定時は未認証 401・誤パスワード 401・正認証 200、環境変数の優先、secret_key のランダム性を検証。
 - 検証結果: relay テスト 27件→**32件全合格**（従来27＋新規5）。
 - 残る作業（Shinjiro 側）: 本番 config.json の実値化（webui.password の設定、スピーカー／DB等の実値）。LAN内から管理したい場合のみ web_host を変更し、その場合は必ずパスワード設定とセットで行う。
+
+## 項目12: リリース署名の仕組み（key.properties 方式）（#31 ソース側）
+
+- 背景: リリース署名がデバッグキーのままだった。実際のキーストア生成はパスワード管理のため Shinjiro 側作業とし、ここではソース側の仕組みのみ実装。
+- 変更内容
+  - `app/android/app/build.gradle`: `android/key.properties`（Git管理外）があれば本番署名（signingConfigs.release）、無ければデバッグ署名にフォールバックし、ビルド出力に警告を表示する key.properties 方式に変更。
+  - `app/android/key.properties.example`（新規）: 設定雛形（パスワードはプレースホルダ）。
+  - `docs/KEYSTORE.md`（新規）: keytool によるキーストア生成コマンド例、配置、ビルド確認、紛失時の注意をまとめた手順書。
+  - ルート `.gitignore`: `**/key.properties` / `*.jks` / `*.keystore` を追加（app/android/.gitignore 側でも同等に無視されることを確認済み。key.properties.example は追跡対象のまま）。
+- 検証結果: `flutter analyze` エラー0件（info 29件は従前どおり）、`flutter test` **17件全合格**。Gradle の評価自体は APK ビルド禁止の制約のため未実施（文法は Flutter 公式の key.properties パターンに準拠）。初回確認は月曜の通常PCビルド時。
+- 残る作業（Shinjiro 側）: キーストア生成と key.properties の配置のみ。
