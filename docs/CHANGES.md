@@ -251,3 +251,11 @@ updates_20261114/
   - ルート `.gitignore`: `**/key.properties` / `*.jks` / `*.keystore` を追加（app/android/.gitignore 側でも同等に無視されることを確認済み。key.properties.example は追跡対象のまま）。
 - 検証結果: `flutter analyze` エラー0件（info 29件は従前どおり）、`flutter test` **17件全合格**。Gradle の評価自体は APK ビルド禁止の制約のため未実施（文法は Flutter 公式の key.properties パターンに準拠）。初回確認は月曜の通常PCビルド時。
 - 残る作業（Shinjiro 側）: キーストア生成と key.properties の配置のみ。
+
+## 項目13: ③ビーコン MAP以降の定義前進と履歴API実装
+
+- `relay/ble_receiver.py`: ダッシュボード向けに `GET /stays`（タグ・期間で滞在履歴）と `GET /timeline`（個人の時系列経路＝滞在区間＋ゾーンイベント）を実装。認証は既存方針と同一のトークン。滞在は zone_events から導出（`build_stays()`）し、テーブルは増やしていない。
+- `docs/BEACON_DESIGN.md`: 動線データモデル（raw_readings / zone_events / zone_stays（導出）/ sos_events の項目定義）、上記APIの引数と応答JSON、AI提案パターンの初期しきい値（往復・担当外滞在・混雑指数など。全て初期値でPOC実測により調整、断定表現はしない方針を維持）、保持期間・集計単位の運用定義初期案を追記。
+- `relay/tests_ble/test_stays_timeline.py`（新規）: enter→change→exit の流れから滞在が正しく導出されること、期間フィルタ、timelineの構成、認証必須を検証。
+- 検証結果: BLEテスト 7件→**11件**、relay＋ble 合計 **36件全合格**。
+- スペース（店舗報知システム構築）の動線（設計案）タブの定義も同内容に合わせて更新。
