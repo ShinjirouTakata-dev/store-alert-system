@@ -1,5 +1,5 @@
 name: beacon_receiver_app
-description: BLEビーコン受信アプリ（ブロック③-a）— MM-BLEBC8NのiBeaconを受信し中継ブリッジへ送る
+description: BLEビーコン受信アプリ（ブロック③-a）— HBS220BA等のiBeaconを受信し中継ブリッジへ送る
 publish_to: "none"
 version: 1.0.0+1
 
