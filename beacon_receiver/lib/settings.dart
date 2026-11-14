@@ -38,6 +38,16 @@ class ReceiverSettings {
   /// 自分のタグを送信対象から除外するか（既定で除外する）。
   bool excludeOwnTag = true;
 
+  /// 監視スケジュール（開始・終了時刻による自動開始・終了）を使うか。
+  bool monitorScheduleEnabled = true;
+
+  /// 監視開始時刻（0時からの分）。既定は 0（00:00）。
+  int monitorStartMin = 0;
+
+  /// 監視終了時刻（0時からの分、1440 = 24:00 まで許す）。
+  /// 既定は 1440 で、開始と合わせた初期値は 00:00〜24:00 の24時間。
+  int monitorEndMin = 1440;
+
   static const _kZone = 'zone_id';
   static const _kReceiver = 'receiver_id';
   static const _kUrl = 'bridge_url';
@@ -46,6 +56,9 @@ class ReceiverSettings {
   static const _kScanActive = 'scan_was_active';
   static const _kOwnMinor = 'own_tag_minor';
   static const _kExcludeOwn = 'exclude_own_tag';
+  static const _kMonitorEnabled = 'monitor_schedule_enabled';
+  static const _kMonitorStart = 'monitor_start_min';
+  static const _kMonitorEnd = 'monitor_end_min';
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -57,6 +70,10 @@ class ReceiverSettings {
     scanWasActive = prefs.getBool(_kScanActive) ?? scanWasActive;
     ownTagMinor = prefs.getInt(_kOwnMinor) ?? ownTagMinor;
     excludeOwnTag = prefs.getBool(_kExcludeOwn) ?? excludeOwnTag;
+    monitorScheduleEnabled =
+        prefs.getBool(_kMonitorEnabled) ?? monitorScheduleEnabled;
+    monitorStartMin = prefs.getInt(_kMonitorStart) ?? monitorStartMin;
+    monitorEndMin = prefs.getInt(_kMonitorEnd) ?? monitorEndMin;
   }
 
   Future<void> save() async {
@@ -74,5 +91,8 @@ class ReceiverSettings {
       await prefs.setInt(_kOwnMinor, minor);
     }
     await prefs.setBool(_kExcludeOwn, excludeOwnTag);
+    await prefs.setBool(_kMonitorEnabled, monitorScheduleEnabled);
+    await prefs.setInt(_kMonitorStart, monitorStartMin);
+    await prefs.setInt(_kMonitorEnd, monitorEndMin);
   }
 }

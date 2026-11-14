@@ -62,7 +62,10 @@ class ReceiverRuntime {
     _notify();
   }
 
-  Future<void> stop() async {
+  /// 停止する。[markInactive] が false のときは scanWasActive を
+  /// false にしない（監視スケジュールの時間外停止など、「監視ON
+  /// （armed）」のまま待機させる停止に使う）。
+  Future<void> stop({bool markInactive = true}) async {
     _watchdogTimer?.cancel();
     _watchdogTimer = null;
     _flushTimer?.cancel();
@@ -74,7 +77,9 @@ class ReceiverRuntime {
     await ForegroundTaskService.stop();
     isScanning = false;
     statusText = '停止中';
-    settings.scanWasActive = false;
+    if (markInactive) {
+      settings.scanWasActive = false;
+    }
     await settings.save();
     _notify();
   }

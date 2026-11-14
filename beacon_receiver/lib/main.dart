@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
@@ -5,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'aggregator.dart';
 import 'foreground_task_service.dart';
+import 'monitor_window.dart';
 import 'qr_scan_page.dart';
 import 'receiver_runtime.dart';
 import 'settings.dart';
@@ -52,6 +55,12 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   bool _ignoringBattery = false;
   bool _autoResumed = false;
 
+  /// 「監視ON」状態。スキャン中かどうかとは別に保持し、監視
+  /// スケジュールの時間内だけ実スキャンを走らせるための旗。
+  /// 永続化は settings.scanWasActive と一致させる。
+  bool _armed = false;
+  Timer? _scheduleTimer;
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +68,9 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       if (mounted) setState(() {});
     };
     _loadSettings();
+    // 監視スケジュールの開始・終了時刻をまたいだら自動で追従する。
+    _scheduleTimer = Timer.periodic(
+        const Duration(seconds: 30), (_) => _applySchedule());
   }
 
   Future<void> _loadSettings() async {
@@ -76,12 +88,37 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
         ..excludeOwnTag = _settings.excludeOwnTag;
     });
     await _refreshBatteryStatus();
-    // 再起動・プロセス再生成後の自動再開：前回スキャン中だった場合は
-    // FGサービス（autoRunOnBootで復帰済み）に合わせてスキャンも再開する。
-    if (_settings.scanWasActive && _settings.targetUuid.isNotEmpty) {
-      await _runtime.start();
-      if (mounted) setState(() => _autoResumed = true);
+    // 再起動・プロセス再生成後の自動再開：前回「監視ON」だった場合は
+    // armed を立て直し、スケジュール判定経由で再開する（時間外なら
+    // 次の開始時刻まで待機する）。
+    _armed = _settings.scanWasActive;
+    await _applySchedule();
+    if (_runtime.isScanning && mounted) {
+      setState(() => _autoResumed = true);
     }
+  }
+
+  MonitorWindow get _monitorWindow => MonitorWindow(
+      startMin: _settings.monitorStartMin, endMin: _settings.monitorEndMin);
+
+  /// スケジュール連動：監視ON（armed）かつ時間内ならスキャンを開始し、
+  /// 時間外なら armed を維持したまま停止して待機する。
+  Future<void> _applySchedule() async {
+    final inWindow = !_settings.monitorScheduleEnabled ||
+        _monitorWindow.contains(DateTime.now());
+    final desired = _armed && inWindow;
+    if (desired && !_runtime.isScanning) {
+      // 対象UUIDが未設定なら開始しない（開始ボタン側で警告を出す）。
+      if (_settings.targetUuid.isEmpty) return;
+      await _runtime.start();
+    } else if (!desired && _runtime.isScanning) {
+      await _runtime.stop(markInactive: false);
+      if (_armed && _settings.monitorScheduleEnabled && mounted) {
+        setState(() => _runtime.statusText = '監視時間外のため待機中'
+            '（開始 ${MonitorWindow.format(_settings.monitorStartMin)}）');
+      }
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _refreshBatteryStatus() async {
@@ -210,7 +247,9 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   }
 
   Future<void> _toggleScan() async {
-    if (_runtime.isScanning) {
+    if (_runtime.isScanning || _armed) {
+      // 監視OFF：armed を下ろし、scanWasActive も落として完全停止する。
+      _armed = false;
       await _runtime.stop();
     } else {
       await _saveSettings();
@@ -218,13 +257,41 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
         setState(() => _runtime.statusText = '対象UUIDを設定してください');
         return;
       }
-      await _runtime.start();
+      // 監視ON：armed を永続化し、スケジュール判定経由で開始する
+      // （時間内なら即開始、時間外なら開始時刻まで待機）。
+      _armed = true;
+      _settings.scanWasActive = true;
+      await _settings.save();
+      await _applySchedule();
     }
     if (mounted) setState(() {});
   }
 
+  /// 監視スケジュールの開始・終了時刻をピッカーで変更する。
+  Future<void> _pickMonitorTime({required bool isStart}) async {
+    final current =
+        isStart ? _settings.monitorStartMin : _settings.monitorEndMin;
+    // 1440（24:00）は TimeOfDay で表せないため 23:59 を初期表示にする。
+    final initial = current >= 1440
+        ? const TimeOfDay(hour: 23, minute: 59)
+        : TimeOfDay(hour: current ~/ 60, minute: current % 60);
+    final picked =
+        await showTimePicker(context: context, initialTime: initial);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (isStart) {
+        _settings.monitorStartMin = picked.hour * 60 + picked.minute;
+      } else {
+        _settings.monitorEndMin = picked.hour * 60 + picked.minute;
+      }
+    });
+    await _saveSettings();
+    await _applySchedule();
+  }
+
   @override
   void dispose() {
+    _scheduleTimer?.cancel();
     _runtime.dispose();
     for (final c in [
       _zoneCtrl,
@@ -267,8 +334,71 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _toggleScan,
-            icon: Icon(scanning ? Icons.stop : Icons.play_arrow),
-            label: Text(scanning ? 'スキャン停止' : 'スキャン開始'),
+            icon: Icon(scanning || _armed ? Icons.stop : Icons.play_arrow),
+            label: Text(scanning || _armed ? '監視停止' : '監視開始'),
+          ),
+          if (_armed && !scanning)
+            const Text('（監視ON：時間外のため待機中、または開始処理中）',
+                style: TextStyle(fontSize: 12)),
+          const Divider(height: 32),
+          const Text('監視スケジュール',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const Text(
+            '監視ONの間、設定した時間帯だけ自動でスキャンを開始・終了します。'
+            '初期値は 00:00〜24:00（24時間）です。担当者ごとの取得可否は'
+            'ブリッジ側の勤務時間ルールが正で、こちらは受信機単位の補助設定です。',
+            style: TextStyle(fontSize: 12),
+          ),
+          SwitchListTile(
+            title: const Text('時刻で自動開始・終了する'),
+            value: _settings.monitorScheduleEnabled,
+            onChanged: (v) async {
+              setState(() => _settings.monitorScheduleEnabled = v);
+              await _saveSettings();
+              await _applySchedule();
+            },
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pickMonitorTime(isStart: true),
+                  child: Text(
+                      '開始 ${MonitorWindow.format(_settings.monitorStartMin)}'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pickMonitorTime(isStart: false),
+                  child: Text(
+                      '終了 ${MonitorWindow.format(_settings.monitorEndMin)}'),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              TextButton(
+                onPressed: () async {
+                  setState(() => _settings.monitorEndMin = 1440);
+                  await _saveSettings();
+                  await _applySchedule();
+                },
+                child: const Text('終了を24:00に設定'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  setState(() {
+                    _settings.monitorStartMin = 0;
+                    _settings.monitorEndMin = 1440;
+                  });
+                  await _saveSettings();
+                  await _applySchedule();
+                },
+                child: const Text('初期値（00:00〜24:00）に戻す'),
+              ),
+            ],
           ),
           const Divider(height: 32),
           const Text('端末の省電力設定',
