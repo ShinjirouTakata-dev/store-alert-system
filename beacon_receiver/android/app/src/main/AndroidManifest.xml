@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- 電池最適化の除外リクエスト（アプリ設定画面の導線）用 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- 設定のカメラ転記（QRスキャン／OCR）用。カメラなし端末でも使えるよう任意 -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
     <application
         android:label="ビーコン受信"

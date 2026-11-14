@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'aggregator.dart';
 import 'foreground_task_service.dart';
+import 'qr_scan_page.dart';
 import 'receiver_runtime.dart';
 import 'settings.dart';
+import 'settings_code.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -97,6 +102,111 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       ..ownMinor = _settings.ownTagMinor
       ..excludeOwnTag = _settings.excludeOwnTag;
     await _settings.save();
+  }
+
+  /// カメラ転記（QR/OCR）で読み取った設定を、読み取れた項目だけ反映する。
+  void _applyCode(SettingsCode code) {
+    setState(() {
+      if (code.uuid != null) _uuidCtrl.text = code.uuid!;
+      if (code.bridgeUrl != null) _urlCtrl.text = code.bridgeUrl!;
+      if (code.token != null) _tokenCtrl.text = code.token!;
+      if (code.zoneId != null) _zoneCtrl.text = code.zoneId!;
+      if (code.receiverId != null) _receiverCtrl.text = code.receiverId!;
+    });
+  }
+
+  Future<void> _scanQr() async {
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScanPage()),
+    );
+    if (raw == null || !mounted) return;
+    final code = SettingsCode.parse(raw);
+    if (code == null) {
+      setState(() => _runtime.statusText = 'QRの内容を解釈できませんでした');
+      return;
+    }
+    _applyCode(code);
+    await _saveSettings();
+    if (mounted) {
+      setState(() => _runtime.statusText = 'QRコードから設定を反映しました');
+    }
+  }
+
+  /// 紙の設定シート等に印刷された UUID を写真から OCR で読み取る。
+  /// 読取性能の配慮: 抽出側で全角→半角・大文字化・ハイフンなし整形・
+  /// OCR誤読（O→0等）の救済を行い、見つからなければ認識全文を見せて
+  /// 手で直せるようにする（settings_code.dart 参照）。
+  Future<void> _scanOcr() async {
+    final picker = ImagePicker();
+    final photo = await picker.pickImage(source: ImageSource.camera);
+    if (photo == null || !mounted) return;
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final result =
+          await recognizer.processImage(InputImage.fromFilePath(photo.path));
+      if (!mounted) return;
+      final code = SettingsCode.parse(result.text);
+      if (code?.uuid != null) {
+        _applyCode(code!);
+        await _saveSettings();
+        if (mounted) {
+          setState(() => _runtime.statusText = '写真からUUIDを読み取りました');
+        }
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('UUIDが見つかりませんでした'),
+            content: SingleChildScrollView(
+              child: Text('認識した文字列:\n${result.text}\n\n'
+                  'UUID部分が大きく・はっきり写るように撮り直してください。'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('閉じる'),
+              ),
+            ],
+          ),
+        );
+      }
+    } finally {
+      await recognizer.close();
+    }
+  }
+
+  /// 現在の設定（共有項目）を QR で表示し、他の受信機へ転記させる。
+  void _showSettingsQr() {
+    final payload = SettingsCode.buildQrPayload(
+      uuid: _uuidCtrl.text.trim(),
+      bridgeUrl: _urlCtrl.text.trim(),
+      token: _tokenCtrl.text.trim(),
+    );
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('設定QR（他台への転記用）'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            QrImageView(data: payload, size: 240),
+            const SizedBox(height: 8),
+            const Text(
+              'UUID・ブリッジURL・トークンを含みます。ゾーンIDと受信機IDは'
+              '台ごとに違うため含まれません（転記後に各台で直してください）。\n'
+              'トークンを含むため、関係者以外に見せないでください。',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleScan() async {
@@ -206,6 +316,34 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
                   '${t.seenAt.minute.toString().padLeft(2, '0')}:'
                   '${t.seenAt.second.toString().padLeft(2, '0')}'),
             ),
+          const Divider(height: 32),
+          const Text('カメラで設定（手入力の転記ミス防止）',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text(
+            'UUIDのような長い文字列は手入力せず、設定シートのQRコードか、'
+            '設定済みの受信機が表示する設定QRを読み取ってください。'
+            '紙のUUIDしかない場合は写真からの文字読み取り（OCR）も使えます。',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _scanQr,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('QRコードを読み取る'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _scanOcr,
+            icon: const Icon(Icons.document_scanner),
+            label: const Text('UUIDを写真から読み取る（OCR）'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _showSettingsQr,
+            icon: const Icon(Icons.qr_code),
+            label: const Text('この設定をQRで表示（他台への転記用）'),
+          ),
           const Divider(height: 32),
           const Text('受信機設定',
               style: TextStyle(fontWeight: FontWeight.bold)),
