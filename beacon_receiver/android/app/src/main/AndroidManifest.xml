@@ -2,15 +2,19 @@
     <!-- BLEスキャン（iBeacon受信）に必要な権限 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <!-- 受信結果はゾーン判定（位置の推定）に使うため neverForLocation は付けない -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <!-- iBeacon ranging には位置情報権限が必要（Androidの仕様） -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- フォアグラウンドサービス（flutter_foreground_task）用 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <!-- foregroundServiceType="location"（Android 14以降で必須のタイプ別権限） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- 電池最適化の除外リクエスト（アプリ設定画面の導線）用 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
     <application
         android:label="ビーコン受信"
@@ -38,6 +42,20 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- フォアグラウンドサービスの宣言（flutter_foreground_task）。
+             これが無いと Android 14 以降ではタイプ未指定で起動に失敗する。
+             - foregroundServiceType="location": ranging に位置情報権限を
+               必要とするため（Android 14 の FGS タイプ要件）。
+             - stopWithTask="false": 「最近使ったアプリ」から消しても
+               サービスを継続し、想定外終了時はプラグインの
+               RestartReceiver が自動再起動する。あわせて
+               autoRunOnBoot（Dart側 ForegroundTaskOptions）で
+               端末再起動後もサービスが復帰する。 -->
+        <service
+            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="location"
+            android:stopWithTask="false"
+            android:exported="false" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -46,7 +64,7 @@
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+         https://developer.android.com/reference/android/content/Intent.
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>

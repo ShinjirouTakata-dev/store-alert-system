@@ -8,6 +8,11 @@ import 'aggregator.dart';
 class BeaconScanner {
   StreamSubscription<RangingResult>? _sub;
 
+  /// ranging の結果が返るたびに呼ばれるコールバック（ビーコン0件でも呼ばれる）。
+  /// ScanWatchdog のハートビートに使う。結果が周期的に返っていることと
+  /// 「タグが近くに居ない」ことは区別できる。
+  void Function()? onRangingResult;
+
   bool get isScanning => _sub != null;
 
   /// [targetUuid] が空なら全UUIDを対象にする（RegionはUUID必須のため
@@ -15,6 +20,12 @@ class BeaconScanner {
   /// POCでは店舗UUIDを必ず設定する）。
   Stream<TagSighting> scan(String targetUuid) {
     final controller = StreamController<TagSighting>();
+    controller.onCancel = () async {
+      // 購読側がキャンセルしたら ranging 自体も止める（張り直し時の漏れ防止）。
+      final sub = _sub;
+      _sub = null;
+      await sub?.cancel();
+    };
     () async {
       try {
         await flutterBeacon.initializeAndCheckScanning;
@@ -26,6 +37,7 @@ class BeaconScanner {
         ];
         _sub = flutterBeacon.ranging(regions).listen(
           (RangingResult result) {
+            onRangingResult?.call();
             for (final beacon in result.beacons) {
               controller.add(TagSighting(
                 uuid: beacon.proximityUUID,

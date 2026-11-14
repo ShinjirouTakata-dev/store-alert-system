@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import 'aggregator.dart';
-import 'beacon_scanner.dart';
-import 'bridge_client.dart';
 import 'foreground_task_service.dart';
+import 'receiver_runtime.dart';
 import 'settings.dart';
 
 Future<void> main() async {
@@ -37,8 +34,8 @@ class ReceiverHomePage extends StatefulWidget {
 class _ReceiverHomePageState extends State<ReceiverHomePage> {
   final ReceiverSettings _settings = ReceiverSettings();
   final ScanAggregator _aggregator = ScanAggregator();
-  final BeaconScanner _scanner = BeaconScanner();
-  final BridgeClient _bridge = BridgeClient();
+  late final ReceiverRuntime _runtime =
+      ReceiverRuntime(settings: _settings, aggregator: _aggregator);
 
   final _zoneCtrl = TextEditingController();
   final _receiverCtrl = TextEditingController();
@@ -46,20 +43,15 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   final _tokenCtrl = TextEditingController();
   final _uuidCtrl = TextEditingController();
 
-  StreamSubscription? _scanSub;
-  Timer? _flushTimer;
-
-  bool _scanning = false;
-  String _sendStatus = '未送信';
-  DateTime? _lastSentAt;
-
-  /// 送信に失敗したバッチ（メモリ保持し次回tickで先に再送する簡易キュー）
-  final List<List<Map<String, dynamic>>> _pending = [];
-  static const int _maxPending = 20;
+  bool _ignoringBattery = false;
+  bool _autoResumed = false;
 
   @override
   void initState() {
     super.initState();
+    _runtime.onChanged = () {
+      if (mounted) setState(() {});
+    };
     _loadSettings();
   }
 
@@ -73,6 +65,19 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       _tokenCtrl.text = _settings.token;
       _uuidCtrl.text = _settings.targetUuid;
     });
+    await _refreshBatteryStatus();
+    // 再起動・プロセス再生成後の自動再開：前回スキャン中だった場合は
+    // FGサービス（autoRunOnBootで復帰済み）に合わせてスキャンも再開する。
+    if (_settings.scanWasActive && _settings.targetUuid.isNotEmpty) {
+      await _runtime.start();
+      if (mounted) setState(() => _autoResumed = true);
+    }
+  }
+
+  Future<void> _refreshBatteryStatus() async {
+    final ignoring =
+        await ForegroundTaskService.isIgnoringBatteryOptimizations();
+    if (mounted) setState(() => _ignoringBattery = ignoring);
   }
 
   Future<void> _saveSettings() async {
@@ -86,80 +91,22 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   }
 
   Future<void> _toggleScan() async {
-    if (_scanning) {
-      await _stopScan();
+    if (_runtime.isScanning) {
+      await _runtime.stop();
     } else {
-      await _startScan();
-    }
-  }
-
-  Future<void> _startScan() async {
-    await _saveSettings();
-    if (_settings.targetUuid.isEmpty) {
-      setState(() => _sendStatus = '対象UUIDを設定してください');
-      return;
-    }
-    await ForegroundTaskService.start(zoneId: _settings.zoneId);
-    _scanSub = _scanner.scan(_settings.targetUuid).listen(
-      (sighting) {
-        _aggregator.add(sighting);
-        if (mounted) setState(() {});
-      },
-      onError: (Object e) {
-        if (mounted) setState(() => _sendStatus = 'スキャンエラー: $e');
-      },
-    );
-    _flushTimer =
-        Timer.periodic(const Duration(seconds: 5), (_) => _flush());
-    setState(() {
-      _scanning = true;
-      _sendStatus = 'スキャン開始（ゾーン: ${_settings.zoneId}）';
-    });
-  }
-
-  Future<void> _stopScan() async {
-    await _scanSub?.cancel();
-    _scanSub = null;
-    await _scanner.stop();
-    _flushTimer?.cancel();
-    await ForegroundTaskService.stop();
-    setState(() {
-      _scanning = false;
-      _sendStatus = '停止中';
-    });
-  }
-
-  Future<void> _flush() async {
-    // 失敗分の再送を先に行う
-    while (_pending.isNotEmpty) {
-      final ok = await _bridge.postBatch(
-          _settings, _pending.first, DateTime.now());
-      if (!ok) {
-        if (mounted) setState(() => _sendStatus = '再送失敗（保持中）');
+      await _saveSettings();
+      if (_settings.targetUuid.isEmpty) {
+        setState(() => _runtime.statusText = '対象UUIDを設定してください');
         return;
       }
-      _pending.removeAt(0);
+      await _runtime.start();
     }
-    final readings = _aggregator.buildBatchReadings();
-    if (readings.isEmpty) return;
-    final ok = await _bridge.postBatch(_settings, readings, DateTime.now());
-    if (!mounted) return;
-    if (ok) {
-      _lastSentAt = DateTime.now();
-      _sendStatus = '送信OK ${_lastSentAt!.toIso8601String()}';
-      ForegroundTaskService.updateText(
-          'ゾーン: ${_settings.zoneId}／タグ ${_aggregator.tagCount} 件受信中');
-    } else {
-      if (_pending.length < _maxPending) _pending.add(readings);
-      _sendStatus = '送信失敗（次回再送します）';
-    }
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _scanSub?.cancel();
-    _flushTimer?.cancel();
+    _runtime.dispose();
     for (final c in [_zoneCtrl, _receiverCtrl, _urlCtrl, _tokenCtrl, _uuidCtrl]) {
       c.dispose();
     }
@@ -169,13 +116,14 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
   @override
   Widget build(BuildContext context) {
     final tags = _aggregator.latestByTag();
+    final scanning = _runtime.isScanning;
     return Scaffold(
       appBar: AppBar(
         title: Text('ビーコン受信 — ゾーン: ${_zoneCtrl.text}'),
         actions: [
           Icon(
-            _scanning ? Icons.bluetooth_searching : Icons.bluetooth_disabled,
-            color: _scanning ? Colors.green : null,
+            scanning ? Icons.bluetooth_searching : Icons.bluetooth_disabled,
+            color: scanning ? Colors.green : null,
           ),
           const SizedBox(width: 12),
         ],
@@ -183,15 +131,41 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('送信状態: $_sendStatus'),
+          Text('送信状態: ${_runtime.statusText}'),
+          if (_autoResumed && scanning)
+            const Text('（前回のスキャンを自動再開しました）'),
           const SizedBox(height: 4),
           Text('受信中タグ: ${_aggregator.tagCount} 件'
-              '${_pending.isEmpty ? '' : '／再送待ち ${_pending.length} 件'}'),
+              '${_runtime.pendingCount == 0 ? '' : '／再送待ち ${_runtime.pendingCount} 件'}'
+              '${_runtime.restartCount == 0 ? '' : '／スキャン再開 ${_runtime.restartCount} 回'}'),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _toggleScan,
-            icon: Icon(_scanning ? Icons.stop : Icons.play_arrow),
-            label: Text(_scanning ? 'スキャン停止' : 'スキャン開始'),
+            icon: Icon(scanning ? Icons.stop : Icons.play_arrow),
+            label: Text(scanning ? 'スキャン停止' : 'スキャン開始'),
+          ),
+          const Divider(height: 32),
+          const Text('端末の省電力設定',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Text(_ignoringBattery
+              ? '電池最適化: 除外済み（Dozeの影響を受けにくい状態です）'
+              : '電池最適化: 未除外（画面消灯が続くとスキャンが止まることがあります。除外を推奨）'),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _ignoringBattery
+                ? null
+                : () async {
+                    await ForegroundTaskService
+                        .requestIgnoreBatteryOptimization();
+                    await _refreshBatteryStatus();
+                  },
+            child: const Text('電池最適化の除外をリクエスト'),
+          ),
+          const Text(
+            '※ メーカー独自の省電力（Xiaomi等）では、別途「自動起動の許可」と'
+            'アプリの固定（タスクキル対象外）が必要な場合があります。',
+            style: TextStyle(fontSize: 12),
           ),
           const Divider(height: 32),
           const Text('受信中タグ',
@@ -243,7 +217,7 @@ class _ReceiverHomePageState extends State<ReceiverHomePage> {
             onPressed: () async {
               await _saveSettings();
               if (mounted) {
-                setState(() => _sendStatus = '設定を保存しました');
+                setState(() => _runtime.statusText = '設定を保存しました');
               }
             },
             child: const Text('設定を保存'),
