@@ -259,3 +259,19 @@ updates_20261114/
 - `relay/tests_ble/test_stays_timeline.py`（新規）: enter→change→exit の流れから滞在が正しく導出されること、期間フィルタ、timelineの構成、認証必須を検証。
 - 検証結果: BLEテスト 7件→**11件**、relay＋ble 合計 **36件全合格**。
 - スペース（店舗報知システム構築）の動線（設計案）タブの定義も同内容に合わせて更新。
+
+---
+
+# 追加ドキュメント（2026-11-14 第3弾）— 残ドキュメント2件
+
+## 項目14: ③ビーコン受信セットアップ補足手順（docs/BEACON_RECEIVER_SETUP.md、新規）
+
+- `beacon_receiver/` アプリのビルド手順（通常PC前提。analyze エラー0、`flutter test` 2件が期待値）、実機インストールと初回設定（権限3種と、アプリ設定画面の5項目：ゾーンID／受信機ID／ブリッジURL／認証トークン／対象 iBeacon UUID。項目名・既定値は `beacon_receiver/lib/settings.dart` と画面実装に一致させた）。
+- ブリッジ `relay/ble_receiver.py` の起動手順（ポート8091、トークンは環境変数 `BLE_BRIDGE_TOKEN` 必須、`holders.example.json` → `holders.json` の用意、ファイアウォール8091）。
+- 疎通確認2点（アプリの一覧に Minor と RSSI、`GET /current` にゾーン。curl 例つき）と、ゾーン判定の仕様（中央値平滑化、+5dB・2回連続の切替、45秒途絶で退室）。
+- 要実機確認として、緊急信号フォーマット未判明（アプリは `emergency: false` 固定送信）とバックグラウンドスキャンの実挙動を明記。
+
+## 項目15: 中継PC反映チェックリスト（docs/DEPLOY_CHECKLIST.md、新規）
+
+- Shinjiro の中継PC（`C:\register_led_speaker_relay`）へ GitHub 最新版を反映する統合チェックリスト（チェックボックス形式、各項目に期待結果つき）。
+- 流れ：最新取得と relay/ 反映（実 config.json は上書きせず、`webui` セクションと tts の voicevox キーを差分追記）→ config 実値化（スピーカー／DB／管理UIパスワード。既定バインドが 127.0.0.1 になった注意）→ VOICEVOX 起動と `/speakers` 確認 → カメラ受信（8090、Object Analytics と AXIS OS 10.3以上、詳細は CAMERA_SETUP.md へ誘導）→ 再起動後の確認（ドロップ3種が各1回だけ発火、音声が『VOICEVOX Nemoです。』で始まる、VOICEVOX停止時に失敗としてログに残る）→ スマホ実機 → BLEブリッジ（8091）→ キーストア（任意のタイミング）。
