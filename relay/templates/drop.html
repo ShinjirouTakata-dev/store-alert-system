@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}ドロップ設定{% endblock %}
+{% block content %}
+<div class="help">
+  指定フォルダにファイルを置くだけで報知する「汎用通知」用のフォルダ設定です。
+  成功したファイルと失敗したファイルは別フォルダに移し、処理ログは最大7日間残せます。
+</div>
+<div class="panel">
+  <h2>ドロップディレクトリ</h2>
+  <form method="post">
+    <div class="form-grid">
+      <div class="form-row">
+        <label>受信フォルダ（inbox）</label>
+        <input type="text" name="inbox" required value="{{ drop.inbox }}">
+      </div>
+      <div class="form-row">
+        <label>成功フォルダ</label>
+        <input type="text" name="success" required value="{{ drop.success }}">
+      </div>
+      <div class="form-row">
+        <label>エラー退避フォルダ</label>
+        <input type="text" name="error" required value="{{ drop.error }}">
+      </div>
+      <div class="form-row">
+        <label>専用ログフォルダ</label>
+        <input type="text" name="log_dir" required value="{{ drop.log_dir }}">
+      </div>
+      <div class="form-row">
+        <label>ログ保持日数</label>
+        <input type="number" name="log_retention_days" min="1" max="90" value="{{ drop.log_retention_days }}">
+      </div>
+      <div class="form-row">
+        <label>ファイル文字コード</label>
+        <select name="encoding">
+          <option value="utf-8" {% if drop.encoding=='utf-8' %}selected{% endif %}>UTF-8</option>
+          <option value="cp932" {% if drop.encoding=='cp932' %}selected{% endif %}>CP932</option>
+        </select>
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" name="use_file_content_as_tts" id="use_content"
+             {% if drop.use_file_content_as_tts %}checked{% endif %}>
+      <label for="use_content">テキストファイルの内容をTTSに使う</label>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">保存</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

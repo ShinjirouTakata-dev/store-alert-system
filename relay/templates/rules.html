@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}報知ルール{% endblock %}
+{% block content %}
+<div class="help">
+  「何を監視して、どこに、どう報知するか」をルール（キーID）単位で管理します。
+  無効にすると監視対象から外れます。優先度が大きいルールほど先に処理されます。
+</div>
+<div class="panel">
+  <h2>ルール一覧</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>状態</th><th>優先</th><th>ID / 名称</th><th>監視</th><th>通知先</th><th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rules %}
+      <tr>
+        <td>
+          {% if r.get('enabled', true) %}
+            <span class="badge badge-on">有効</span>
+          {% else %}
+            <span class="badge badge-off">無効</span>
+          {% endif %}
+        </td>
+        <td>{{ r.get('priority', 0) }}</td>
+        <td>
+          <strong>{{ r.id }}</strong><br>
+          <span style="color:var(--muted);font-size:0.85rem">{{ r.get('name','') }}</span>
+        </td>
+        <td>
+          {% set t = (r.get('source') or {}).get('type','') %}
+          {% if t == 'sql' %}<span class="badge badge-sql">SQL</span>
+          {% elif t == 'logfile' %}<span class="badge badge-log">ログ</span>
+          {% elif t == 'drop_dir' %}<span class="badge badge-drop">ドロップ</span>
+          {% else %}{{ t }}{% endif %}
+        </td>
+        <td>{{ (r.get('targets') or [])|join(', ') }}</td>
+        <td style="white-space:nowrap">
+          <a class="btn btn-sm btn-secondary" href="{{ url_for('rule_edit', rule_id=r.id) }}">編集</a>
+          <form method="post" action="{{ url_for('rule_toggle', rule_id=r.id) }}" style="display:inline">
+            <button type="submit" class="btn btn-sm btn-secondary">
+              {{ '無効化' if r.get('enabled', true) else '有効化' }}
+            </button>
+          </form>
+          <form method="post" action="{{ url_for('rule_delete', rule_id=r.id) }}" style="display:inline"
+                onsubmit="return confirm('ルール「{{ r.id }}」を削除しますか？');">
+            <button type="submit" class="btn btn-sm btn-danger">削除</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">ルールがありません</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('rule_new') }}">ルールを追加</a>
+  </div>
+</div>
+{% endblock %}

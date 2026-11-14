@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}システム・TTS{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>システム</h2>
+  <form method="post">
+    <div class="form-grid">
+      <div class="form-row">
+        <label>ログレベル</label>
+        <select name="log_level">
+          {% for lv in ['DEBUG','INFO','WARNING','ERROR'] %}
+          <option value="{{ lv }}" {% if system.log_level==lv %}selected{% endif %}>{{ lv }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label>ログファイルパス</label>
+        <input type="text" name="log_file" value="{{ system.log_file }}">
+      </div>
+      <div class="form-row">
+        <label>報知クールダウン（秒）</label>
+        <input type="number" name="cooldown_sec" step="0.5" value="{{ system.cooldown_sec }}">
+        <div class="field-hint">連続報知の間隔です</div>
+      </div>
+      <div class="form-row">
+        <label>キュー最大件数</label>
+        <input type="number" name="max_queue_size" value="{{ system.max_queue_size }}">
+      </div>
+      <div class="form-row">
+        <label>管理画面の待ち受けポート</label>
+        <input type="number" name="web_port" value="{{ system.web_port }}">
+        <div class="field-hint">例: 8080。起動後は http://このPC:ポート/ で開けます</div>
+      </div>
+      <div class="form-row">
+        <label>管理画面バインド</label>
+        <input type="text" name="web_host" value="{{ system.web_host }}">
+        <div class="field-hint">0.0.0.0 で同一NWからアクセス可。127.0.0.1 は本機のみ</div>
+      </div>
+    </div>
+
+    <h3>TTS（音声合成）</h3>
+    <div class="form-grid">
+      <div class="form-row">
+        <label>モデル種類</label>
+        <input type="text" name="tts_model_type" value="{{ tts.model_type }}">
+      </div>
+      <div class="form-row">
+        <label>モデルディレクトリ</label>
+        <input type="text" name="tts_model_dir" value="{{ tts.model_dir }}">
+      </div>
+      <div class="form-row">
+        <label>スピーカーID（声）</label>
+        <input type="number" name="tts_speaker_id" value="{{ tts.speaker_id }}">
+      </div>
+      <div class="form-row">
+        <label>話速</label>
+        <input type="number" step="0.1" name="tts_speed" value="{{ tts.speed }}">
+      </div>
+      <div class="form-row">
+        <label>一時WAVフォルダ</label>
+        <input type="text" name="tts_temp_dir" value="{{ tts.temp_dir }}">
+      </div>
+      <div class="form-row">
+        <label>スレッド数</label>
+        <input type="number" name="tts_num_threads" value="{{ tts.num_threads }}">
+      </div>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">保存</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

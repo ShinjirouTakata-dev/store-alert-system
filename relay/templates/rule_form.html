@@ -1,0 +1,247 @@
+{% extends "base.html" %}
+{% block title %}{{ 'ルール編集' if rule else 'ルール追加' }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>{{ 'ルール編集' if rule else 'ルール追加' }}</h2>
+  <div class="help">
+    監視の種類を選ぶと、必要な項目が表示されます。<br>
+    TTS文では <code>{register_id}</code> <code>{count}</code> <code>{matched_line}</code> <code>{filename}</code> <code>{content}</code> などが使えます。
+  </div>
+  <form method="post" id="rule-form">
+    <h3>基本</h3>
+    <div class="form-grid">
+      <div class="form-row">
+        <label>ルールID（キー）</label>
+        <input type="text" name="id" required pattern="[A-Za-z0-9_\-]+"
+               value="{{ rule.id if rule else '' }}" {% if rule %}readonly{% endif %}
+               placeholder="coin_shortage">
+      </div>
+      <div class="form-row">
+        <label>名称</label>
+        <input type="text" name="name" value="{{ rule.name if rule else '' }}" placeholder="硬貨不足">
+      </div>
+      <div class="form-row">
+        <label>優先度（大きいほど優先）</label>
+        <input type="number" name="priority" value="{{ rule.priority if rule else 10 }}">
+      </div>
+      <div class="form-row">
+        <label>&nbsp;</label>
+        <div class="checkbox-row">
+          <input type="checkbox" name="enabled" id="enabled"
+                 {% if not rule or rule.get('enabled', true) %}checked{% endif %}>
+          <label for="enabled">このルールを有効にする</label>
+        </div>
+      </div>
+    </div>
+
+    <h3>通知先スピーカー</h3>
+    <div class="form-row">
+      {% for s in speakers %}
+      <div class="checkbox-row">
+        <input type="checkbox" name="targets" value="{{ s.id }}" id="t_{{ s.id }}"
+          {% if rule and s.id in (rule.get('targets') or []) %}checked{% endif %}
+          {% if not rule and loop.first %}checked{% endif %}>
+        <label for="t_{{ s.id }}">{{ s.id }} — {{ s.get('name', '') }}</label>
+      </div>
+      {% else %}
+      <p style="color:var(--danger)">スピーカーが未登録です。先にスピーカーを追加してください。</p>
+      {% endfor %}
+    </div>
+
+    <h3>監視ソース</h3>
+    {% set src = (rule.get('source') if rule else {}) or {} %}
+    <div class="form-row" style="max-width:280px">
+      <label>種類</label>
+      <select name="source_type" id="source_type">
+        <option value="sql" {% if src.get('type')=='sql' %}selected{% endif %}>SQL Server</option>
+        <option value="logfile" {% if src.get('type')=='logfile' %}selected{% endif %}>ログファイル</option>
+        <option value="drop_dir" {% if src.get('type')=='drop_dir' %}selected{% endif %}>ドロップディレクトリ</option>
+      </select>
+    </div>
+
+    <div id="src-sql" class="src-block">
+      <div class="form-grid">
+        <div class="form-row">
+          <label>DB接続</label>
+          <select name="connection_id">
+            {% for c in connections %}
+            <option value="{{ c.id }}" {% if src.get('connection_id')==c.id %}selected{% endif %}>{{ c.id }} ({{ c.get('name','') }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label>モード</label>
+          <select name="sql_mode" id="sql_mode">
+            <option value="column" {% if src.get('mode','column')=='column' %}selected{% endif %}>カラム値の比較</option>
+            <option value="count" {% if src.get('mode')=='count' %}selected{% endif %}>件数（生SQL）</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>演算子</label>
+          <select name="operator">
+            {% for op in ['<','<=','>','>=','=','!='] %}
+            <option value="{{ op }}" {% if src.get('operator', '<')==op %}selected{% endif %}>{{ op }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label>閾値</label>
+          <input type="number" step="any" name="threshold" value="{{ src.get('threshold', 0) }}">
+        </div>
+      </div>
+      <div id="sql-column-fields">
+        <div class="form-grid">
+          <div class="form-row">
+            <label>テーブル名</label>
+            <input type="text" name="table" value="{{ src.get('table','') }}">
+          </div>
+          <div class="form-row">
+            <label>カラム名</label>
+            <input type="text" name="column" value="{{ src.get('column','') }}">
+          </div>
+          <div class="form-row">
+            <label>キー列（レジIDなど）</label>
+            <input type="text" name="register_id_column" value="{{ src.get('register_id_column','RegisterId') }}">
+          </div>
+          <div class="form-row">
+            <label>追加WHERE</label>
+            <input type="text" name="extra_where" value="{{ src.get('extra_where','1=1') }}">
+          </div>
+        </div>
+      </div>
+      <div id="sql-count-fields" style="display:none">
+        <div class="form-row">
+          <label>SQL文（件数の1列目を使用）</label>
+          <textarea name="sql" rows="4">{{ src.get('sql','') }}</textarea>
+        </div>
+      </div>
+      <div class="checkbox-row">
+        <input type="checkbox" name="detect_on_cross" id="detect_on_cross"
+               {% if src.get('detect_on_cross', true) %}checked{% endif %}>
+        <label for="detect_on_cross">条件を満たした「瞬間」のみ発火（連続発火を抑制）</label>
+      </div>
+    </div>
+
+    <div id="src-logfile" class="src-block" style="display:none">
+      <div class="form-row">
+        <label>正規表現（マッチしたら発火）</label>
+        <input type="text" name="regex" value="{{ src.get('regex','') }}" placeholder="(?i)ERROR.*payment">
+      </div>
+      <div class="form-row">
+        <label>監視パス1（ディレクトリ）</label>
+        <input type="text" name="log_path_1" value="{{ (src.get('targets') or [{}])[0].get('path','') if src.get('targets') else '' }}"
+               placeholder="C:/POS/Logs または \\\\server\\share\\logs">
+      </div>
+      <div class="form-grid">
+        <div class="form-row">
+          <label>ファイル名パターン1</label>
+          <input type="text" name="log_pattern_1" value="{{ (src.get('targets') or [{}])[0].get('filename_pattern','*.log') if src.get('targets') else '*.log' }}">
+        </div>
+        <div class="form-row">
+          <label>文字コード1</label>
+          <select name="log_enc_1">
+            {% set e1 = (src.get('targets') or [{}])[0].get('encoding','utf-8') if src.get('targets') else 'utf-8' %}
+            <option value="utf-8" {% if e1=='utf-8' %}selected{% endif %}>UTF-8</option>
+            <option value="cp932" {% if e1=='cp932' %}selected{% endif %}>CP932（Shift_JIS）</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>監視パス2（任意）</label>
+        <input type="text" name="log_path_2" value="{{ (src.get('targets') or [ {}, {} ])[1].get('path','') if (src.get('targets') or [])|length > 1 else '' }}">
+      </div>
+      <div class="form-grid">
+        <div class="form-row">
+          <label>ファイル名パターン2</label>
+          <input type="text" name="log_pattern_2" value="{{ (src.get('targets') or [ {}, {} ])[1].get('filename_pattern','*.log') if (src.get('targets') or [])|length > 1 else '*.log' }}">
+        </div>
+        <div class="form-row">
+          <label>文字コード2</label>
+          {% set e2 = (src.get('targets') or [ {}, {} ])[1].get('encoding','utf-8') if (src.get('targets') or [])|length > 1 else 'utf-8' %}
+          <select name="log_enc_2">
+            <option value="utf-8" {% if e2=='utf-8' %}selected{% endif %}>UTF-8</option>
+            <option value="cp932" {% if e2=='cp932' %}selected{% endif %}>CP932</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="src-drop" class="src-block" style="display:none">
+      <div class="form-row">
+        <label>ファイル名パターン（空欄で全ファイル）</label>
+        <input type="text" name="drop_filename_pattern" value="{{ src.get('filename_pattern','') }}"
+               placeholder="EMERGENCY*">
+        <div class="field-hint">ドロップの受信フォルダは「ドロップ」メニューで設定します。</div>
+      </div>
+    </div>
+
+    <h3>報知アクション</h3>
+    {% set act = (rule.get('action') if rule else {}) or {} %}
+    {% set light = act.get('light') or {} %}
+    <div class="form-row">
+      <label>読み上げ文（TTSテンプレート）</label>
+      <textarea name="tts_template" rows="2">{{ act.get('tts_template','') }}</textarea>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" name="play_audio" id="play_audio"
+             {% if act.get('play_audio', true) %}checked{% endif %}>
+      <label for="play_audio">音声（TTS）を再生する</label>
+    </div>
+    <div class="form-row" style="max-width:280px">
+      <label>AXISプロファイル名（任意・指定時はプロファイル優先）</label>
+      <input type="text" name="axis_profile" value="{{ act.get('axis_profile') or '' }}" placeholder="空欄可">
+    </div>
+    <div class="form-grid">
+      <div class="form-row">
+        <label>LED色</label>
+        <select name="light_color">
+          {% for c in ['red','amber','green','blue','white','yellow','purple'] %}
+          <option value="{{ c }}" {% if light.get('color','red')==c %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label>LEDパターン</label>
+        <select name="light_pattern">
+          {% for p in ['Blink','Alternate','On','Off'] %}
+          <option value="{{ p }}" {% if light.get('pattern','Blink')==p %}selected{% endif %}>{{ p }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label>強度 (1–10)</label>
+        <input type="number" name="light_intensity" min="0" max="10" value="{{ light.get('intensity', 5) }}">
+      </div>
+      <div class="form-row">
+        <label>速度</label>
+        <input type="number" name="light_speed" value="{{ light.get('speed', 2) }}">
+      </div>
+      <div class="form-row">
+        <label>点灯回数</label>
+        <input type="number" name="light_reps" value="{{ light.get('duration_repetitions', 8) }}">
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">保存</button>
+      <a class="btn btn-secondary" href="{{ url_for('rules') }}">キャンセル</a>
+    </div>
+  </form>
+</div>
+<script>
+function syncSourceUI() {
+  const t = document.getElementById('source_type').value;
+  document.getElementById('src-sql').style.display = t === 'sql' ? 'block' : 'none';
+  document.getElementById('src-logfile').style.display = t === 'logfile' ? 'block' : 'none';
+  document.getElementById('src-drop').style.display = t === 'drop_dir' ? 'block' : 'none';
+  if (t === 'sql') {
+    const m = document.getElementById('sql_mode').value;
+    document.getElementById('sql-column-fields').style.display = m === 'column' ? 'block' : 'none';
+    document.getElementById('sql-count-fields').style.display = m === 'count' ? 'block' : 'none';
+  }
+}
+document.getElementById('source_type').addEventListener('change', syncSourceUI);
+document.getElementById('sql_mode').addEventListener('change', syncSourceUI);
+syncSourceUI();
+</script>
+{% endblock %}

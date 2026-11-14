@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ 'DB接続編集' if conn else 'DB接続追加' }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>{{ 'DB接続編集' if conn else 'DB接続追加' }}</h2>
+  <div class="help">
+    接続文字列の例:<br>
+    <code style="font-size:0.8rem">DRIVER={ODBC Driver 18 for SQL Server};SERVER=192.168.1.50;DATABASE=RegisterDB;UID=sa;PWD=****;TrustServerCertificate=yes;</code>
+  </div>
+  <form method="post">
+    <div class="form-grid">
+      <div class="form-row">
+        <label>接続ID</label>
+        <input type="text" name="id" required pattern="[A-Za-z0-9_\-]+"
+               value="{{ conn.id if conn else '' }}" {% if conn %}readonly{% endif %}
+               placeholder="register_db">
+      </div>
+      <div class="form-row">
+        <label>表示名</label>
+        <input type="text" name="name" value="{{ conn.name if conn else '' }}" placeholder="レジDB">
+      </div>
+      <div class="form-row">
+        <label>ポーリング間隔（秒）</label>
+        <input type="number" name="poll_interval_sec" value="{{ conn.poll_interval_sec if conn else 5 }}">
+      </div>
+      <div class="form-row">
+        <label>再試行間隔（秒）</label>
+        <input type="number" name="retry_interval_sec" value="{{ conn.retry_interval_sec if conn else 30 }}">
+      </div>
+    </div>
+    <div class="form-row">
+      <label>ODBC 接続文字列</label>
+      <textarea name="connection_string" required rows="3">{{ conn.connection_string if conn else '' }}</textarea>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">保存</button>
+      <a class="btn btn-secondary" href="{{ url_for('db_list') }}">キャンセル</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

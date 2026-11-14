@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}報知サーバ設定{% endblock %} | 店舗報知中継</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>店舗報知中継サーバ — 設定コンソール</h1>
+      <div class="sub">ブラウザから設定の確認・変更・店舗間引き継ぎができます</div>
+    </div>
+    <nav class="nav">
+      <a href="{{ url_for('dashboard') }}" class="{% if request.endpoint == 'dashboard' %}active{% endif %}">概要</a>
+      <a href="{{ url_for('speakers') }}" class="{% if request.endpoint and 'speaker' in request.endpoint %}active{% endif %}">スピーカー</a>
+      <a href="{{ url_for('db_list') }}" class="{% if request.endpoint and 'db' in request.endpoint %}active{% endif %}">DB接続</a>
+      <a href="{{ url_for('rules') }}" class="{% if request.endpoint and 'rule' in request.endpoint %}active{% endif %}">報知ルール</a>
+      <a href="{{ url_for('drop_settings') }}" class="{% if request.endpoint == 'drop_settings' %}active{% endif %}">ドロップ</a>
+      <a href="{{ url_for('system_settings') }}" class="{% if request.endpoint == 'system_settings' %}active{% endif %}">システム</a>
+      <a href="{{ url_for('import_export') }}" class="{% if request.endpoint == 'import_export' %}active{% endif %}">入出力</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for cat, msg in messages %}
+          <div class="flash flash-{{ cat }}">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    設定変更後は報知サービスを再起動すると反映されます。パスワードは設定ファイルに平文保存されます。取り扱いに注意してください。
+  </footer>
+</body>
+</html>

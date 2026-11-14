@@ -1,0 +1,174 @@
+# 変更まとめ（2026-11-14）— Muse 側コード作業 7 件
+
+対象システム: 店舗報知システム（中継 register_led_speaker_relay / アプリ store_alert_app）
+本フォルダは「変更済みファイル一式」です。ユーザーの原典には触れていません。
+
+## 成果物の構成
+
+```
+updates_20261114/
+  CHANGES.md            ← 本ファイル
+  relay/                ← C:\register_led_speaker_relay 直下へ同名で上書き配置
+    dispatcher.py       （変更：項目1＋2の呼び出し側）
+    axis_client.py      （変更：項目2）
+    monitors.py         （変更：exclude_filename_patterns パッチ適用済み）
+    main.py             （変更：項目1の設定配線）
+    config.json         （変更：項目1の新キー＋除外パターンを反映）
+    app_hub.py          （無変更・同梱：テスト実行用）
+    tts_engine.py       （無変更・同梱：テスト実行用）
+    tests/              （新規：項目3）
+      conftest.py / test_drop_rules.py / test_app_hub_match.py
+      test_sql_edge.py / test_dispatcher_parallel.py
+  app/                  ← C:\work\store_alert_app の同相対パスへ上書き配置
+    pubspec.yaml                          （変更：依存追加）
+    lib/main.dart                         （変更：項目4の起動組み込み）
+    lib/services/foreground_task_service.dart（新規：項目4）
+    lib/services/ws_service.dart          （変更：項目6）
+    lib/services/notification_service.dart（変更：項目7）
+    lib/widgets/status_header.dart        （変更：互換修正・後述）
+    android/app/src/main/AndroidManifest.xml（変更：項目4の権限）
+    test/widget_test.dart                 （差し替え：項目5）
+```
+
+適用の基本手順（共通）:
+1. 適用先で対象ファイルのバックアップを取る（例: `copy dispatcher.py dispatcher.py.bak`）
+2. 本フォルダの同名ファイルを上書きコピーする
+3. 中継は再起動、アプリは再ビルドして反映する
+
+---
+
+# 中継側（relay/）
+
+## 項目1: ディスパッチャ並列化＋アプリ配信の分離
+
+- 変更内容
+  - スピーカーごとの通知処理を `ThreadPoolExecutor` で並列実行に変更。従来は直列で、1台10秒タイムアウト×3台全滅時に約60秒ブロックしていた。
+  - 1台あたりの完了待ち上限 `speaker_timeout_sec`（既定15秒）を追加。超過したスピーカーはタイムアウトとしてログに残し、他の処理は継続する（実通信自体は従来どおり AxisClient の `timeout_sec` で打ち切り）。
+  - アプリ配信（AppHub publish）をスピーカー処理の「前」に分離。スピーカーが詰まってもアプリ／バンド通知が遅延しない。
+  - 優先度キューと3秒クールダウン（`_last_fire` 基準）の既存挙動は不変。
+- 対象ファイル: `dispatcher.py`、`main.py`（新パラメータの配線）、`config.json`
+  - config 追加キー（任意・未設定時は既定値）: `system.speaker_parallel_workers`（既定4）、`system.speaker_timeout_sec`（既定15）
+- 検証結果
+  - 単体テスト `test_dispatcher_parallel.py` で確認: 各0.4秒かかる3台の通知が並列に約0.4秒台で完了／アプリ配信がスピーカー完了より先に実行される／3秒かかるスピーカーがあっても timeout 0.5秒設定で全体が2秒未満に終了。
+  - `python3 -m py_compile` 全ファイル通過。
+- 残る実機確認事項
+  - 実スピーカー3台構成での同時発光・発声のタイミング、タイムアウト時のログ出方。
+  - タイムアウトしたスピーカー側のスレッドは裏で完了まで走るため、その台の clip_id は記録対象から漏れる（次項の clip 削除で消えない場合がある）。実害は小さいが実機で要観察。
+
+## 項目2: ライト停止・消灯と MediaClip 削除
+
+- 変更内容（`axis_client.py` にメソッド追加、既存の VAPIX 呼び出しと同じ流儀）
+  - `stop_profile(profile_name=None)`: siren_and_light.cgi へ `method="stop"` を送信（start_profile の対）。
+  - `stop_light_pattern(pattern=None)`: REST の `/config/rest/siren-and-light/v2/functions/light/patterns/{pattern}/stop` を送信。pattern 省略時は `stop_profile()` へフォールバック。
+  - `stop_all()`: 音声停止＋ライト停止のまとめ呼び出し。
+  - `delete_clip(clip_id)`: mediaclip.cgi `action=remove` でアップロード済みクリップを削除。
+  - `list_clips()`: mediaclip.cgi `action=list` のベストエフォート取得。
+  - dispatcher 側: アップロードした clip_id をスピーカーごとに記録。ルールの `action.cleanup_clips: true` を付けると、次回報知の前に前回分クリップを削除して機器側の蓄積を防ぐ（既定は false で従来動作）。また `AlertDispatcher.stop_all_speakers()`（全台並列停止）を公開 API として追加。
+- 対象ファイル: `axis_client.py`、`dispatcher.py`
+- 検証結果: py_compile 通過。dispatcher の clip 記録は単体テストで確認（`_last_clips` に各台の clip_id が残ること）。
+- 残る実機確認事項（重要）
+  - **停止系・削除系の正確なエンドポイントは実機なしでは確定できない。** 上記は既存コードのパターンからの最善実装であり、以下は D4200-VE 実機で必ず確認すること:
+    - siren_and_light.cgi の `stop` メソッドの受理可否（特に profile 名省略時）
+    - REST ライトパターンの `/stop` エンドポイントの有無と形式
+    - mediaclip.cgi の `remove` アクション名と必須パラメータ、`list` の応答形式
+  - 効かない場合は実機の応答（HTTP ステータスと本文）をログで確認し、メソッド内のパス／パラメータを実機仕様に合わせて差し替える。
+
+## 項目3: 単体テスト追加
+
+- 変更内容: `relay/tests/` に pytest スイートを新設。
+  - `test_drop_rules.py`: ドロップのルールマッチ。exclude 適用時に EMERGENCY→emergency のみ／CAMERA→camera のみ／通常ファイル→generic のみになること、`process_file` の実発火が1回で成功フォルダへ移動すること。exclude 無し（旧設定）では二重発火していたことも回帰記録として固定。
+  - `test_app_hub_match.py`: AppHub フィルタ判定（demo_mode、min_priority、roles 積集合、register_ids のイベント側／ルール側双方）。
+  - `test_sql_edge.py`: SQL の detect_on_cross（count／column 両モードで「跨いだ瞬間」だけ発火すること）。DB は使わず `_query` を差し替えて検証。
+  - `test_dispatcher_parallel.py`: 項目1の並列化・分離・タイムアウト。
+  - `conftest.py`: pyodbc／watchdog／requests／soundfile が無い環境では最小スタブに差し替え、Windows 用 venv に依存せず動く構成。
+  - あわせて `monitors.py` には別途パッチ（apply_exclude_patch.py）の内容を適用済み。`config.json` の generic_drop_notify にも `"exclude_filename_patterns": ["EMERGENCY*", "CAMERA_*"]` を反映済み。
+- 対象ファイル: `tests/*`（新規）、`monitors.py`、`config.json`
+- 検証結果（実測）
+  - コマンド: `python3 -m pytest tests -q`（検証環境: Python 3.12 の venv に pytest 9.2.0 を入れて実行。テスト自体は pytest 以外の追加依存なし）
+  - 結果: **15 passed**
+  - 実行時は relay/ フォルダで `python3 -m pytest tests` とする（conftest が本体モジュールへのパスを通す）。ユーザーの PC では事前に `pip install pytest` が必要。
+- 残る実機確認事項: なし（実 DB・実機を使う統合テストは対象外）。
+
+---
+
+# アプリ側（app/）
+
+## 項目4: フォアグラウンドサービス実装
+
+- 変更内容
+  - `flutter_foreground_task`（解決バージョン 8.17.0）を pubspec へ追加。
+  - 新規 `lib/services/foreground_task_service.dart`:
+    - 常駐通知（チャンネル「店舗報知（常駐）」、重要度 LOW）でプロセスを維持し、WakeLock／WifiLock を有効化。
+    - サービス側アイソレートは生存確認のみとし、WebSocket は従来どおりメイン側 `WsService` が担当（購読・再接続・ping の既存フローを二重化しない設計）。
+    - `WsService` の状態変化を常駐通知の文面へ反映（接続中／再接続中／最新アラート名）。
+  - `lib/main.dart`: 起動時にサービス初期化→開始→WsService 接続、の順に組み込み。サービスが起動できない環境でもアプリは従来動作で継続する。
+  - `AndroidManifest.xml`: `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK` 権限を追加（サービス宣言自体はプラグイン側マニフェストがマージする）。
+- 対象ファイル: `pubspec.yaml`、`lib/main.dart`、`lib/services/foreground_task_service.dart`、`android/app/src/main/AndroidManifest.xml`
+- 検証結果: `flutter pub get` 成功／`flutter analyze` エラー0件／`flutter test` 合格（項目5参照）。当環境では APK ビルドは行っていない（対象外）。
+- 残る実機確認事項
+  - 画面オフ・バックグラウンドでの接続維持時間（端末の電池最適化除外が必要な場合あり）。
+  - Android 14 以降のフォアグラウンドサービス種別（dataSync）まわりの挙動と、常駐通知の表示。
+  - サービス起動中にアプリを終了操作した際の追従（想定どおり止まるか）。
+
+## 項目5: widget_test.dart の差し替え
+
+- 変更内容: 旧デフォルトのカウンタテスト（存在しない `MyApp` を参照しコンパイルエラー）を廃止し、実アプリ向けに差し替え。
+  - スモークテスト: `StoreAlertApp` を本番と同じ Provider 構成で起動し、3タブ（ライブ／履歴／設定）のシェルが表示されること。
+  - 純粋ロジックの単体テスト: 項目6のバックオフ計算（1,2,4,8,16秒→上限30秒、ジッター加算）と、項目7の帯境界・ラベル。
+- 対象ファイル: `test/widget_test.dart`
+- 検証結果（実測）: `flutter test` → **5件すべて合格（All tests passed）**。
+  - 補足: 検証用コピーでは google_fonts を 6.3.0 → 6.3.3 に上げて実行した（`^6.2.1` 制約の範囲内。6.3.0 は当環境の Dart SDK と組み合わせるとテストコンパイル時に const 評価エラーになるためで、pubspec.yaml の制約自体は変更していない）。通常の Flutter 環境では従来ロックのままでも問題ない想定だが、ユーザーの PC で `flutter test` が同エラーになる場合は `flutter pub upgrade google_fonts` で解消できる。
+- 残る実機確認事項: なし。
+
+## 項目6: WebSocket 再接続の指数バックオフ＋ジッター
+
+- 変更内容（`lib/services/ws_service.dart`）
+  - 固定3秒を廃止。初回1秒→2,4,8,16秒→最大30秒の指数バックオフ＋0〜500ms のジッター。接続成功で試行回数をリセット。
+  - サーバ再起動時に約50台が一斉再接続する集中（サンダリングハード）を緩和する狙い。
+  - 計算は純粋関数 `WsService.reconnectDelayForAttempt(attempt, {jitterMs})` に切り出し、テスト可能にした。
+- 対象ファイル: `lib/services/ws_service.dart`
+- 検証結果: 単体テストで境界（5回目以降は30秒に張り付くこと、ジッター加算）を確認。analyze エラー0件。
+- 残る実機確認事項: 中継を再起動した際の複数台の再接続分散と、復帰までの体感時間。
+
+## 項目7: 通知の出し分け（優先度別の音・バイブ・表示）
+
+- 前提（重要）
+  - **Xiaomi Smart Band 11 にはスピーカーが無いため、「音」の出し分けはスマホ側チャンネルの役割**である。バンド側で変えられるのは、表示テキスト（帯ラベル付きタイトル）と再通知による再ミラー回数だけ。
+  - **バンド側の振動パターンをアプリから帯別に制御することは、Mi Fitness ミラーの仕様上できない見込み**（バンドの振動は本体／Mi Fitness 側の一律設定）。アプリ側チャンネルのバイブレーションパターンはスマホ本体の振動にのみ効く想定。→ 要実機確認。
+- 変更内容（`lib/services/notification_service.dart` を全面改修）
+  - 帯の定義を定数化: 緊急 `priority >= 80`／注意 `40〜79`／通常 `< 40`（`AlertBands.emergencyThreshold` / `warningThreshold`、判定は `AlertBands.of()`）。
+  - 帯ごとに Android 通知チャンネルを分離し、init 時に明示作成:
+    - 緊急 `store_alert_emergency_v1`: Importance.max、アラーム音（端末標準 `content://settings/system/alarm_alert`）、バイブ [0,500,200,500,200,1000]、カテゴリ alarm
+    - 注意 `store_alert_warning_v1`: Importance.high、着信音（端末標準 `content://settings/system/ringtone`）、バイブ [0,300,150,300]
+    - 通常 `store_alert_normal_v1`: Importance.high、標準の通知音、バイブ [0,200]
+  - 音源は端末標準のシステム URI のみを使用。res/raw のカスタム音は「ファイルが無いと無音化する」恐れがあるため参照していない。カスタム音を入れたい場合は、音源を `android/app/src/main/res/raw/` に配置したうえで `RawResourceAndroidNotificationSound` へ差し替える（その際はチャンネル ID の _v2 化が必要。チャンネルの音は作成後に変更できないため）。
+  - 旧チャンネル `store_alert_channel` は端末に残るが未使用になる（新チャンネルを _v1 で分離済み）。
+  - タイトル整形: 緊急は「【緊急】」、注意は「【注意】」を先頭に付与（通常は付けない）。本文は従来どおり BigText で `event.message` のまま（冒頭に要点が来る既存テンプレートを変更しない）。
+  - 緊急帯の再通知: 同一通知 ID で30秒間隔・最大3回まで再投稿し、見逃しと再ミラーを狙う（`emergencyRepeatInterval` / `emergencyRepeatMax` で調整可）。将来「確認済み」導線ができたら `cancelRepeat(eventId)` で止められる。
+- 対象ファイル: `lib/services/notification_service.dart`
+- 検証結果: 帯境界とラベルの単体テスト合格。analyze エラー0件。
+- 残る実機確認事項
+  - Band 11 へのミラー時に帯ラベル付きタイトルがどう表示されるか（表示桁数・折り返し）。
+  - 緊急の再通知が Mi Fitness 経由でバンドへ再ミラーされるか（再振動するか）。
+  - 端末標準のアラーム音／着信音が実機（展示用スマホ）で想定どおり鳴るか。メーカー独自 ROM では URI の解決が異なる場合がある。
+  - バンド側の振動がチャンネル別パターンに追従しないことの最終確認（前提どおりなら、バンド側の判別は表示テキストと再通知回数が担う）。
+
+## 付随する互換修正（アプリ）
+
+- `lib/widgets/status_header.dart`: `import 'package:flutter/material.dart' hide ConnectionState;` に変更。
+  - 理由: 現行 Flutter では material 側にも `ConnectionState` があり、自前 enum（ws_service.dart）と曖昧になってコンパイルエラーになる。当環境で `flutter test` を通すために必要な最小修正で、表示動作は変わらない。
+
+---
+
+# 検証サマリー（実測値）
+
+| 検証 | コマンド | 結果 |
+|---|---|---|
+| 中継 Python 構文 | `python3 -m py_compile`（relay 配下全 .py） | 通過 |
+| 中継 単体テスト | `python3 -m pytest tests -q`（pytest 9.2.0） | **15 passed** |
+| アプリ依存解決 | `flutter pub get`（flutter_foreground_task 8.17.0 を解決） | 成功 |
+| アプリ静的解析 | `flutter analyze` | **エラー 0 件**（残る warning/info は既存コード由来のものと SDK の非推奨通知のみ） |
+| アプリテスト | `flutter test` | **5 passed（All tests passed）** |
+
+- 通知 JSON スキーマ（relay↔app）と config.json の形式互換は維持している（config は任意キーの追加のみ）。
+- APK ビルド自体は本作業の対象外（環境要因で当環境では未実施）。

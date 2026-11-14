@@ -1,0 +1,41 @@
+# ---- secrets / local config ----
+relay/config.json
+**/holders.json
+.env
+*.local
+
+# ---- Python ----
+__pycache__/
+*.pyc
+venv/
+.venv/
+logs/
+*.log
+*.db
+tmp_audio/
+drop/inbox/*
+drop/success/*
+drop/error/*
+config_backups/
+models/
+
+# ---- Flutter / Dart ----
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+
+# ---- binaries / media ----
+*.apk
+*.aab
+*.wav
+*.onnx
+*.bin
+
+# ---- OS ----
+.DS_Store
+Thumbs.db

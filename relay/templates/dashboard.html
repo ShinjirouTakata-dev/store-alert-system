@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}システム概要{% endblock %}
+{% block content %}
+<div class="help">
+  この画面は「いまの店舗で何が動いているか」を一覧で把握するためのトップページです。
+  スピーカー・監視ルールの件数を確認し、必要なら各メニューから修正してください。
+</div>
+
+<div class="cards">
+  <div class="stat-card">
+    <div class="label">スピーカー</div>
+    <div class="value">{{ stats.speakers }}</div>
+    <div class="hint">通知先デバイス台数</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">DB接続</div>
+    <div class="value">{{ stats.db_connections }}</div>
+    <div class="hint">SQL Server 接続定義</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">有効ルール</div>
+    <div class="value">{{ stats.rules_enabled }}</div>
+    <div class="hint">全 {{ stats.rules_total }} 件中</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">監視の内訳</div>
+    <div class="value" style="font-size:1.1rem;line-height:1.4">
+      SQL {{ stats.rules_by_type.sql }} /
+      ログ {{ stats.rules_by_type.logfile }} /
+      ドロップ {{ stats.rules_by_type.drop_dir }}
+    </div>
+    <div class="hint">有効ルールのみ</div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>このシステムでできること（流れ）</h2>
+  <div class="flow">
+    <span class="step">① 監視<br><small>SQL / ログ / ファイル投入</small></span>
+    <span class="arrow">→</span>
+    <span class="step">② 条件判定<br><small>ルール（キーID）</small></span>
+    <span class="arrow">→</span>
+    <span class="step">③ 報知<br><small>TTS音声 + LED</small></span>
+    <span class="arrow">→</span>
+    <span class="step">④ スピーカー<br><small>担当者ごとの場所</small></span>
+  </div>
+  <p style="color:var(--muted);font-size:0.9rem;margin:0">
+    例：硬貨不足 → レジ横スピーカーへアナウンス／在庫不足 → バックヤードのみ、などルールごとに通知先を変えられます。
+  </p>
+</div>
+
+<div class="panel">
+  <h2>有効な報知ルール（一覧）</h2>
+  {% if rules %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>状態</th>
+        <th>優先度</th>
+        <th>ID / 名称</th>
+        <th>監視</th>
+        <th>通知先</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rules %}
+      <tr>
+        <td>
+          {% if r.get('enabled', true) %}
+            <span class="badge badge-on">有効</span>
+          {% else %}
+            <span class="badge badge-off">無効</span>
+          {% endif %}
+        </td>
+        <td>{{ r.get('priority', 0) }}</td>
+        <td>
+          <strong>{{ r.get('id') }}</strong><br>
+          <span style="color:var(--muted);font-size:0.85rem">{{ r.get('name', '') }}</span>
+        </td>
+        <td>
+          {% set t = (r.get('source') or {}).get('type', '') %}
+          {% if t == 'sql' %}<span class="badge badge-sql">SQL</span>
+          {% elif t == 'logfile' %}<span class="badge badge-log">ログ</span>
+          {% elif t == 'drop_dir' %}<span class="badge badge-drop">ドロップ</span>
+          {% else %}{{ t }}{% endif %}
+        </td>
+        <td>{{ (r.get('targets') or [])|join(', ') }}</td>
+        <td><a class="btn btn-sm btn-secondary" href="{{ url_for('rule_edit', rule_id=r.id) }}">編集</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>ルールがありません。<a href="{{ url_for('rule_new') }}">新規作成</a>してください。</p>
+  {% endif %}
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('rule_new') }}">ルールを追加</a>
+    <a class="btn btn-secondary" href="{{ url_for('import_export') }}">設定のエクスポート / インポート</a>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>登録スピーカー</h2>
+  {% if speakers %}
+  <table class="data">
+    <thead><tr><th>ID</th><th>名称</th><th>接続先</th><th></th></tr></thead>
+    <tbody>
+      {% for s in speakers %}
+      <tr>
+        <td><strong>{{ s.id }}</strong></td>
+        <td>{{ s.get('name', '') }}</td>
+        <td>{{ s.get('host') }}:{{ s.get('port', 80) }}</td>
+        <td><a class="btn btn-sm btn-secondary" href="{{ url_for('speaker_edit', speaker_id=s.id) }}">編集</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>スピーカーが未登録です。<a href="{{ url_for('speaker_new') }}">追加</a>してください。</p>
+  {% endif %}
+</div>
+{% endblock %}

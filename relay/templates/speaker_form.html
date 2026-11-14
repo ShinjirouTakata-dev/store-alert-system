@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ 'スピーカー編集' if speaker else 'スピーカー追加' }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>{{ 'スピーカー編集' if speaker else 'スピーカー追加' }}</h2>
+  <form method="post">
+    <div class="form-grid">
+      <div class="form-row">
+        <label>ID（英数字・変更時は注意）</label>
+        <input type="text" name="id" required pattern="[A-Za-z0-9_\-]+"
+               value="{{ speaker.id if speaker else '' }}"
+               {% if speaker %}readonly{% endif %}
+               placeholder="例: cashier">
+        <div class="field-hint">ルールの通知先で使うキーです。追加後の変更は非推奨です。</div>
+      </div>
+      <div class="form-row">
+        <label>表示名</label>
+        <input type="text" name="name" value="{{ speaker.name if speaker else '' }}"
+               placeholder="例: レジ横スピーカー">
+      </div>
+      <div class="form-row">
+        <label>ホスト（IPまたはホスト名）</label>
+        <input type="text" name="host" required value="{{ speaker.host if speaker else '' }}"
+               placeholder="192.168.1.101">
+      </div>
+      <div class="form-row">
+        <label>ポート</label>
+        <input type="number" name="port" value="{{ speaker.port if speaker else 80 }}">
+      </div>
+      <div class="form-row">
+        <label>ユーザー名</label>
+        <input type="text" name="username" value="{{ speaker.username if speaker else 'root' }}">
+      </div>
+      <div class="form-row">
+        <label>パスワード</label>
+        <input type="password" name="password" value="{{ speaker.password if speaker else '' }}"
+               autocomplete="new-password">
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" name="digest_auth" id="digest_auth"
+             {% if not speaker or speaker.get('digest_auth', true) %}checked{% endif %}>
+      <label for="digest_auth">Digest認証を使う（通常はオン）</label>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" name="use_https" id="use_https"
+             {% if speaker and speaker.get('use_https') %}checked{% endif %}>
+      <label for="use_https">HTTPSで接続</label>
+    </div>
+    <div class="form-row" style="max-width:200px">
+      <label>タイムアウト（秒）</label>
+      <input type="number" name="timeout_sec" value="{{ speaker.timeout_sec if speaker else 10 }}">
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">保存</button>
+      <a class="btn btn-secondary" href="{{ url_for('speakers') }}">キャンセル</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

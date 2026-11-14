@@ -1,0 +1,354 @@
+{
+  "system": {
+    "log_level": "INFO",
+    "log_file": "./logs/relay.log",
+    "max_queue_size": 50,
+    "cooldown_sec": 3,
+    "config_reload_on_sighup": true,
+    "web_host": "0.0.0.0",
+    "web_port": 8080,
+    "web_enabled": true,
+    "speaker_parallel_workers": 4,
+    "speaker_timeout_sec": 15
+  },
+  "app_hub": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8765,
+    "path": "/ws",
+    "description": "Flutterアプリ向けWebSocket配信。同一LAN内の展示タブレット・来場者スマホが接続する。"
+  },
+  "tts": {
+    "model_type": "kokoro",
+    "model_dir": "./models/kokoro-multi-lang-v1_0",
+    "model": "model.onnx",
+    "voices": "voices.bin",
+    "tokens": "tokens.txt",
+    "data_dir": "espeak-ng-data",
+    "lexicon": "lexicon-us-en.txt,lexicon-zh.txt",
+    "num_threads": 2,
+    "speaker_id": 37,
+    "speed": 1.0,
+    "sample_rate": 24000,
+    "temp_dir": "./tmp_audio"
+  },
+  "speakers": [
+    {
+      "id": "cashier",
+      "name": "レジ横スピーカー（キャッシャー向け）",
+      "host": "192.168.1.101",
+      "port": 80,
+      "username": "root",
+      "password": "CHANGE_ME",
+      "use_https": false,
+      "digest_auth": true,
+      "timeout_sec": 10
+    },
+    {
+      "id": "backyard",
+      "name": "バックヤードスピーカー（品出し向け）",
+      "host": "192.168.1.102",
+      "port": 80,
+      "username": "root",
+      "password": "CHANGE_ME",
+      "use_https": false,
+      "digest_auth": true,
+      "timeout_sec": 10
+    },
+    {
+      "id": "office",
+      "name": "事務所スピーカー（経理向け）",
+      "host": "192.168.1.103",
+      "port": 80,
+      "username": "root",
+      "password": "CHANGE_ME",
+      "use_https": false,
+      "digest_auth": true,
+      "timeout_sec": 10
+    }
+  ],
+  "db_connections": [
+    {
+      "id": "register_db",
+      "name": "レジDB",
+      "connection_string": "DRIVER={ODBC Driver 18 for SQL Server};SERVER=192.168.1.50;DATABASE=RegisterDB;UID=CHANGE_ME;PWD=CHANGE_ME;TrustServerCertificate=yes;",
+      "poll_interval_sec": 5,
+      "retry_interval_sec": 30
+    },
+    {
+      "id": "inventory_db",
+      "name": "在庫DB",
+      "connection_string": "DRIVER={ODBC Driver 18 for SQL Server};SERVER=192.168.1.51;DATABASE=InventoryDB;UID=CHANGE_ME;PWD=CHANGE_ME;TrustServerCertificate=yes;",
+      "poll_interval_sec": 15,
+      "retry_interval_sec": 60
+    }
+  ],
+  "drop_dir": {
+    "inbox": "./drop/inbox",
+    "success": "./drop/success",
+    "error": "./drop/error",
+    "log_dir": "./logs/drop",
+    "log_retention_days": 7,
+    "encoding": "utf-8",
+    "use_file_content_as_tts": true
+  },
+  "rules": [
+    {
+      "id": "coin_shortage",
+      "name": "硬貨不足",
+      "priority": 20,
+      "enabled": true,
+      "source": {
+        "type": "sql",
+        "connection_id": "register_db",
+        "mode": "column",
+        "table": "CashDrawerStatus",
+        "column": "CoinAmount",
+        "operator": "<",
+        "threshold": 50,
+        "register_id_column": "RegisterId",
+        "extra_where": "IsActive = 1",
+        "detect_on_cross": true,
+        "poll_interval_sec": 5
+      },
+      "targets": [
+        "cashier",
+        "office"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "{register_id}番レジ、硬貨が不足しています。補充してください。",
+        "axis_profile": null,
+        "light": {
+          "color": "amber",
+          "pattern": "Blink",
+          "intensity": 5,
+          "speed": 2,
+          "duration_repetitions": 8
+        },
+        "app": {
+          "enabled": true,
+          "title": "硬貨不足",
+          "color": "#FF9500",
+          "icon": "cash",
+          "filters": {
+            "roles": [
+              "cashier",
+              "manager"
+            ],
+            "register_ids": []
+          }
+        }
+      }
+    },
+    {
+      "id": "unpaid_orders_count",
+      "name": "未精算件数アラート",
+      "priority": 40,
+      "enabled": true,
+      "source": {
+        "type": "sql",
+        "connection_id": "register_db",
+        "mode": "count",
+        "sql": "SELECT COUNT(*) AS cnt FROM Orders o INNER JOIN OrderStatus s ON o.StatusId = s.Id WHERE s.Code = 'UNPAID' AND o.CreatedAt >= DATEADD(hour, -2, GETDATE())",
+        "operator": ">=",
+        "threshold": 5,
+        "poll_interval_sec": 10
+      },
+      "targets": [
+        "cashier",
+        "office"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "未精算の注文が{count}件あります。確認してください。",
+        "axis_profile": null,
+        "light": {
+          "color": "red",
+          "pattern": "Blink",
+          "intensity": 7,
+          "speed": 3,
+          "duration_repetitions": 10
+        },
+        "app": {
+          "enabled": true,
+          "title": "未精算アラート",
+          "color": "#FF3B30",
+          "icon": "orders",
+          "filters": {
+            "roles": [
+              "cashier",
+              "manager"
+            ],
+            "register_ids": []
+          }
+        }
+      }
+    },
+    {
+      "id": "low_stock_sku",
+      "name": "在庫不足SKU",
+      "priority": 15,
+      "enabled": true,
+      "source": {
+        "type": "sql",
+        "connection_id": "inventory_db",
+        "mode": "count",
+        "sql": "SELECT COUNT(*) FROM Stock WHERE Qty <= ReorderLevel AND Active = 1",
+        "operator": ">",
+        "threshold": 0,
+        "poll_interval_sec": 30
+      },
+      "targets": [
+        "backyard"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "発注点を下回った商品が{count}件あります。品出し・発注を確認してください。",
+        "axis_profile": null,
+        "light": {
+          "color": "blue",
+          "pattern": "Blink",
+          "intensity": 4,
+          "speed": 1,
+          "duration_repetitions": 6
+        },
+        "app": {
+          "enabled": true,
+          "title": "在庫不足",
+          "color": "#0A84FF",
+          "icon": "inventory",
+          "filters": {
+            "roles": [
+              "backyard",
+              "manager"
+            ],
+            "register_ids": []
+          }
+        }
+      }
+    },
+    {
+      "id": "pos_error_log",
+      "name": "POSエラーログ検知",
+      "priority": 80,
+      "enabled": true,
+      "source": {
+        "type": "logfile",
+        "targets": [
+          {
+            "path": "C:/POS/Logs",
+            "filename_pattern": "pos_*.log",
+            "encoding": "cp932"
+          },
+          {
+            "path": "\\\\fileserver\\pos\\logs",
+            "filename_pattern": "pos_*.log",
+            "encoding": "utf-8"
+          }
+        ],
+        "regex": "(?i)(ERROR|FATAL|Exception).*(cash|drawer|payment)",
+        "from_end": true
+      },
+      "targets": [
+        "cashier",
+        "office"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "POSでエラーが発生しました。{matched_line}",
+        "axis_profile": null,
+        "light": {
+          "color": "red",
+          "pattern": "Alternate",
+          "intensity": 8,
+          "speed": 4,
+          "duration_repetitions": 12
+        },
+        "app": {
+          "enabled": true,
+          "title": "POSエラー",
+          "color": "#FF3B30",
+          "icon": "error",
+          "filters": {
+            "roles": [
+              "manager",
+              "support"
+            ],
+            "register_ids": []
+          }
+        }
+      }
+    },
+    {
+      "id": "generic_drop_notify",
+      "name": "汎用ドロップ通知",
+      "priority": 30,
+      "enabled": true,
+      "source": {
+        "type": "drop_dir",
+        "exclude_filename_patterns": [
+          "EMERGENCY*",
+          "CAMERA_*"
+        ]
+      },
+      "targets": [
+        "office",
+        "cashier"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "通知ファイルを受信しました。{filename}。{content}",
+        "axis_profile": null,
+        "light": {
+          "color": "green",
+          "pattern": "Blink",
+          "intensity": 4,
+          "speed": 1,
+          "duration_repetitions": 5
+        },
+        "app": {
+          "enabled": true,
+          "title": "汎用ドロップ通知",
+          "color": "#FF3B30",
+          "icon": "alert",
+          "filters": {}
+        }
+      }
+    },
+    {
+      "id": "emergency_drop",
+      "name": "緊急ドロップ（ファイル名規約）",
+      "priority": 100,
+      "enabled": true,
+      "source": {
+        "type": "drop_dir",
+        "filename_pattern": "EMERGENCY*"
+      },
+      "targets": [
+        "cashier",
+        "backyard",
+        "office"
+      ],
+      "action": {
+        "play_audio": true,
+        "tts_template": "緊急通知です。{content}",
+        "axis_profile": "Emergency",
+        "light": {
+          "color": "red",
+          "pattern": "Alternate",
+          "intensity": 10,
+          "speed": 5,
+          "duration_repetitions": 20
+        },
+        "app": {
+          "enabled": true,
+          "title": "緊急ドロップ（ファイル名規約）",
+          "color": "#FF3B30",
+          "icon": "alert",
+          "filters": {}
+        }
+      }
+    }
+  ]
+}

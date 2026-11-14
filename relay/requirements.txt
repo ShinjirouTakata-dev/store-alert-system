@@ -1,0 +1,11 @@
+# Python 3.11+ / Windows 11
+pyodbc>=5.1.0
+watchdog>=4.0.0
+requests>=2.31.0
+soundfile>=0.12.1
+numpy>=1.26.0
+sherpa-onnx>=1.10.0
+flask>=3.0.0
+websockets>=12.0
+# Microsoft ODBC Driver 18 for SQL Server が必要です
+# https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server

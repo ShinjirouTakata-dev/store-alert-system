@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}DB接続{% endblock %}
+{% block content %}
+<div class="help">
+  SQL Server への接続情報です。店舗によってサーバIPやパスワードが異なる場合は、接続を複数登録し、
+  報知ルール側で「どの接続を使うか」を選びます。
+</div>
+<div class="panel">
+  <h2>接続定義一覧</h2>
+  <table class="data">
+    <thead>
+      <tr><th>ID</th><th>名称</th><th>ポーリング間隔</th><th>接続文字列（一部）</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for c in connections %}
+      <tr>
+        <td><strong>{{ c.id }}</strong></td>
+        <td>{{ c.get('name', '') }}</td>
+        <td>{{ c.get('poll_interval_sec', 5) }} 秒</td>
+        <td style="font-size:0.8rem;word-break:break-all;max-width:320px">
+          {{ (c.get('connection_string') or '')[:80] }}{% if (c.get('connection_string') or '')|length > 80 %}…{% endif %}
+        </td>
+        <td>
+          <a class="btn btn-sm btn-secondary" href="{{ url_for('db_edit', conn_id=c.id) }}">編集</a>
+          <form method="post" action="{{ url_for('db_delete', conn_id=c.id) }}" style="display:inline"
+                onsubmit="return confirm('接続「{{ c.id }}」を削除しますか？');">
+            <button type="submit" class="btn btn-sm btn-danger">削除</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">未登録です</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('db_new') }}">接続を追加</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>店舗報知 — UI案A シネマティック・ダーク</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #141a22;
+      --surface-high: #1c2430;
+      --border: #2a3544;
+      --text: #f2f5f8;
+      --text-sec: #9aa7b5;
+      --accent: #00e5a8;
+      --danger: #ff3b30;
+      --warning: #ff9500;
+      --amber: #ffcc00;
+      --info: #0a84ff;
+      --nav-h: 64px;
+      --status-h: 44px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Noto Sans JP", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    #app {
+      max-width: 480px;
+      margin: 0 auto;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      position: relative;
+      box-shadow: 0 0 0 1px var(--border);
+    }
+
+    @media (min-width: 900px) {
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #05070a;
+        padding: 24px;
+      }
+      #app {
+        height: min(900px, 100vh - 48px);
+        border-radius: 24px;
+        overflow: hidden;
+        box-shadow:
+          0 0 0 1px var(--border),
+          0 24px 80px rgba(0, 0, 0, 0.6);
+      }
+    }
+
+    /* ---- Status bar ---- */
+    .status-bar {
+      height: var(--status-h);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 16px;
+      background: var(--surface);
+      border-bottom: 1px solid rgba(42, 53, 68, 0.6);
+      z-index: 20;
+    }
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px 1px rgba(0, 229, 168, 0.6);
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .status-dot.warn {
+      background: var(--amber);
+      box-shadow: 0 0 8px 1px rgba(255, 204, 0, 0.5);
+    }
+    .status-dot.err {
+      background: var(--danger);
+      box-shadow: 0 0 8px 1px rgba(255, 59, 48, 0.5);
+    }
+    .status-dot.off {
+      background: var(--text-sec);
+      box-shadow: none;
+    }
+    .status-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      transition: color 0.3s;
+    }
+    .status-label.warn { color: var(--amber); }
+    .status-label.err { color: var(--danger); }
+    .status-label.off { color: var(--text-sec); }
+    .status-meta {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--text-sec);
+    }
+
+    /* ---- Pages ---- */
+    .pages {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    .page {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .page.active { display: flex; }
+
+    /* ---- Live ---- */
+    .live-hero {
+      flex: 3;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 24px 12px;
+      min-height: 0;
+    }
+    .ripple-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .ripple {
+      position: absolute;
+      left: 50%;
+      top: 28%;
+      width: 0;
+      height: 0;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      transform: translate(-50%, -50%);
+      opacity: 0;
+    }
+    .ripple.run {
+      animation: ripple-out 1.2s ease-out forwards;
+    }
+    @keyframes ripple-out {
+      0%   { width: 0; height: 0; opacity: 0.5; }
+      100% { width: 160vmin; height: 160vmin; opacity: 0; }
+    }
+
+    .hero-circle {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 2.5px solid var(--accent);
+      background: rgba(0, 229, 168, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 16px rgba(0, 229, 168, 0.4);
+      transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+      position: relative;
+      z-index: 2;
+    }
+    .hero-circle.alert {
+      width: 96px;
+      height: 96px;
+      box-shadow: 0 0 32px 4px rgba(255, 59, 48, 0.4);
+    }
+    .hero-circle svg {
+      width: 32px;
+      height: 32px;
+      stroke: var(--accent);
+      fill: none;
+      stroke-width: 2;
+      transition: all 0.3s;
+    }
+    .hero-circle.alert svg {
+      width: 44px;
+      height: 44px;
+    }
+
+    .hero-title {
+      margin-top: 20px;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      text-align: center;
+      transition: color 0.3s, font-size 0.3s;
+      position: relative;
+      z-index: 2;
+    }
+    .hero-title.alert { font-size: 32px; }
+
+    .hero-msg {
+      margin-top: 10px;
+      font-size: 15px;
+      color: var(--text-sec);
+      text-align: center;
+      line-height: 1.4;
+      max-width: 320px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .hero-badge {
+      margin-top: 12px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      background: rgba(10, 132, 255, 0.15);
+      color: var(--info);
+      font-size: 14px;
+      font-weight: 700;
+      display: none;
+      position: relative;
+      z-index: 2;
+    }
+    .hero-badge.show { display: inline-block; }
+
+    .demo-btn {
+      margin-top: 24px;
+      background: none;
+      border: none;
+      color: var(--text-sec);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      transition: color 0.2s, background 0.2s;
+      position: relative;
+      z-index: 2;
+    }
+    .demo-btn:hover {
+      color: var(--text);
+      background: var(--surface-high);
+    }
+    .demo-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+    }
+
+    .live-history {
+      flex: 2;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid rgba(42, 53, 68, 0.5);
+    }
+    .section-label {
+      padding: 10px 20px 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-sec);
+    }
+    .card-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 0 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .card-list::-webkit-scrollbar { width: 4px; }
+    .card-list::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 2px;
+    }
+
+    .empty-hint {
+      text-align: center;
+      color: var(--text-sec);
+      font-size: 14px;
+      padding: 32px 16px;
+    }
+
+    /* ---- Alert card ---- */
+    .alert-card {
+      margin: 6px 16px;
+      padding: 16px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      gap: 14px;
+      transition: border-color 0.3s, background 0.3s, box-shadow 0.3s;
+      animation: card-in 0.35s ease-out;
+    }
+    @keyframes card-in {
+      from { opacity: 0; transform: translateY(-8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .alert-card.highlight {
+      border-width: 1.5px;
+      box-shadow: 0 0 20px rgba(255, 59, 48, 0.25);
+    }
+    .card-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .card-icon svg {
+      width: 24px;
+      height: 24px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+    }
+    .card-body { flex: 1; min-width: 0; }
+    .card-top {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .card-title {
+      flex: 1;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .card-time {
+      font-size: 12px;
+      color: var(--text-sec);
+      flex-shrink: 0;
+    }
+    .card-msg {
+      margin-top: 4px;
+      font-size: 14px;
+      color: var(--text-sec);
+      line-height: 1.35;
+    }
+    .card-chips {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      padding: 3px 8px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    /* ---- History page ---- */
+    .page-header {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      border-bottom: 1px solid rgba(42, 53, 68, 0.5);
+    }
+    .page-header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      flex: 1;
+    }
+    .text-btn {
+      background: none;
+      border: none;
+      color: var(--text-sec);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 6px 10px;
+      border-radius: 8px;
+    }
+    .text-btn:hover { color: var(--text); background: var(--surface-high); }
+
+    .history-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--text-sec);
+    }
+    .history-empty svg {
+      width: 48px;
+      height: 48px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.5;
+      opacity: 0.7;
+    }
+
+    /* ---- Settings ---- */
+    .settings-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .sec-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.5px;
+      margin-bottom: 10px;
+      margin-top: 8px;
+    }
+    .sec-title:first-child { margin-top: 0; }
+    .field {
+      margin-bottom: 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-sec);
+      margin-bottom: 6px;
+    }
+    .field input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-high);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .field input:focus {
+      border-color: var(--accent);
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--text-sec);
+      margin-top: 6px;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin: 8px 0 16px;
+    }
+    .btn {
+      flex: 1;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .btn:hover { background: var(--surface-high); }
+    .btn.primary {
+      background: var(--accent);
+      color: #000;
+      border-color: var(--accent);
+      font-weight: 700;
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px;
+    }
+    .btn.primary:hover { filter: brightness(1.08); }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 0;
+    }
+    .switch-row .meta { flex: 1; }
+    .switch-row .meta .t { font-size: 14px; font-weight: 500; }
+    .switch-row .meta .s { font-size: 12px; color: var(--text-sec); margin-top: 2px; }
+    .switch {
+      width: 48px;
+      height: 28px;
+      border-radius: 14px;
+      background: var(--border);
+      position: relative;
+      cursor: pointer;
+      transition: background 0.25s;
+      flex-shrink: 0;
+    }
+    .switch.on { background: rgba(0, 229, 168, 0.35); }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--text-sec);
+      transition: transform 0.25s, background 0.25s;
+    }
+    .switch.on::after {
+      transform: translateX(20px);
+      background: var(--accent);
+    }
+
+    .chips-select {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .role-chip {
+      padding: 8px 14px;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface-high);
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .role-chip.selected {
+      background: rgba(0, 229, 168, 0.25);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .footnote {
+      margin-top: 16px;
+      font-size: 12px;
+      color: rgba(154, 167, 181, 0.8);
+      line-height: 1.4;
+    }
+
+    /* ---- Nav ---- */
+    .nav {
+      height: var(--nav-h);
+      flex-shrink: 0;
+      display: flex;
+      background: var(--surface);
+      border-top: 1px solid rgba(42, 53, 68, 0.6);
+      padding-bottom: env(safe-area-inset-bottom, 0);
+    }
+    .nav-item {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: none;
+      border: none;
+      color: var(--text-sec);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      position: relative;
+      transition: color 0.2s;
+    }
+    .nav-item svg {
+      width: 24px;
+      height: 24px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+    }
+    .nav-item.active { color: var(--accent); }
+    .nav-item.active::before {
+      content: "";
+      position: absolute;
+      top: 6px;
+      width: 48px;
+      height: 28px;
+      border-radius: 14px;
+      background: rgba(0, 229, 168, 0.2);
+      z-index: -1;
+    }
+
+    /* toast */
+    .toast {
+      position: absolute;
+      left: 50%;
+      bottom: calc(var(--nav-h) + 16px);
+      transform: translateX(-50%) translateY(20px);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s, transform 0.25s;
+      z-index: 50;
+      white-space: nowrap;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="status-bar">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="status-label" id="statusLabel">接続中</span>
+      <span class="status-meta" id="statusMeta">ws://192.168.1.10:8765</span>
+    </div>
+
+    <div class="pages">
+      <!-- LIVE -->
+      <section class="page active" id="page-live" data-page="live">
+        <div class="live-hero">
+          <div class="ripple-layer" id="rippleLayer"></div>
+          <div class="hero-circle" id="heroCircle">
+            <svg id="heroIcon" viewBox="0 0 24 24">
+              <path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="hero-title" id="heroTitle">待機中</div>
+          <div class="hero-msg" id="heroMsg">店舗報知を監視しています</div>
+          <div class="hero-badge" id="heroBadge">レジ R01</div>
+          <button class="demo-btn" id="demoBtn" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4V8z" fill="currentColor" stroke="none"/></svg>
+            デモ発火
+          </button>
+        </div>
+        <div class="live-history">
+          <div class="section-label">直近の報知</div>
+          <div class="card-list" id="liveList">
+            <div class="empty-hint" id="liveEmpty">待機中 — 報知が届くとここに表示されます</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HISTORY -->
+      <section class="page" id="page-history" data-page="history">
+        <div class="page-header">
+          <h1>履歴</h1>
+          <button class="text-btn" id="clearHistory" type="button">クリア</button>
+        </div>
+        <div class="card-list" id="historyList" style="flex:1">
+          <div class="history-empty" id="historyEmpty">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+            <span>まだ報知がありません</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="page" id="page-settings" data-page="settings">
+        <div class="page-header">
+          <h1>設定</h1>
+        </div>
+        <div class="settings-scroll">
+          <div class="sec-title">接続</div>
+          <div class="field">
+            <label>サーバIP / ホスト</label>
+            <input id="inpHost" type="text" value="192.168.1.10" />
+          </div>
+          <div class="field">
+            <label>ポート</label>
+            <input id="inpPort" type="number" value="8765" />
+          </div>
+          <p class="hint" id="wsHint">接続先: ws://192.168.1.10:8765</p>
+          <div class="btn-row">
+            <button class="btn" type="button" id="btnConnect">接続</button>
+            <button class="btn" type="button" id="btnDisconnect">切断</button>
+          </div>
+
+          <div class="sec-title">個人情報</div>
+          <div class="field">
+            <label>表示名</label>
+            <input id="inpName" type="text" placeholder="田中（レジ）" value="展示タブレット" />
+          </div>
+          <p class="hint">Client ID: demo-tablet-01</p>
+
+          <div class="sec-title">受信フィルタ（個人レベル）</div>
+          <div class="switch-row">
+            <div class="meta">
+              <div class="t">デモモード（全アラート受信）</div>
+              <div class="s">展示タブレット向け。フィルタを無視します</div>
+            </div>
+            <div class="switch on" id="swDemo" role="switch" aria-checked="true"></div>
+          </div>
+          <p class="hint" style="margin-bottom:8px">役割 (roles)</p>
+          <div class="chips-select" id="roleChips">
+            <button type="button" class="role-chip selected" data-role="cashier">cashier</button>
+            <button type="button" class="role-chip selected" data-role="manager">manager</button>
+            <button type="button" class="role-chip" data-role="backyard">backyard</button>
+            <button type="button" class="role-chip" data-role="support">support</button>
+            <button type="button" class="role-chip" data-role="demo">demo</button>
+          </div>
+          <div class="field">
+            <label>担当レジ（カンマ区切り）</label>
+            <input id="inpRegs" type="text" placeholder="R01, R02" value="" />
+          </div>
+          <div class="field">
+            <label>最低優先度</label>
+            <input id="inpMinPri" type="number" value="0" />
+          </div>
+
+          <div class="sec-title">端末</div>
+          <div class="switch-row">
+            <div class="meta">
+              <div class="t">バイブレーション</div>
+            </div>
+            <div class="switch on" id="swVibrate" role="switch" aria-checked="true"></div>
+          </div>
+          <div class="switch-row">
+            <div class="meta">
+              <div class="t">ローカル通知（Band ミラー用）</div>
+              <div class="s">Mi Fitness がスマホ通知を Band に転送します</div>
+            </div>
+            <div class="switch on" id="swNotify" role="switch" aria-checked="true"></div>
+          </div>
+
+          <button class="btn primary" type="button" id="btnSave">保存して再接続</button>
+          <p class="footnote">
+            スピーカー未導入・ウォッチのみ運用でも動作します。<br />
+            各スタッフのスマホに本アプリを入れ、担当レジ・役割を設定してください。
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-nav="live" type="button">
+        <svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" stroke-linecap="round"/></svg>
+        ライブ
+      </button>
+      <button class="nav-item" data-nav="history" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+        履歴
+      </button>
+      <button class="nav-item" data-nav="settings" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke-linecap="round"/></svg>
+        設定
+      </button>
+    </nav>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script>
+    const ICONS = {
+      sensors: `<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" stroke-linecap="round"/>`,
+      cash: `<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 12h.01M17 12h.01"/>`,
+      orders: `<path d="M7 3h10v18H7z"/><path d="M9 7h6M9 11h6M9 15h4"/>`,
+      inventory: `<path d="M3 7l9-4 9 4v10l-9 4-9-4V7z"/><path d="M3 7l9 4 9-4M12 11v10"/>`,
+      error: `<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01" stroke-linecap="round"/>`,
+      alert: `<path d="M12 3l9 16H3L12 3z"/><path d="M12 10v3M12 16h.01" stroke-linecap="round"/>`,
+    };
+
+    const DEMO_ALERTS = [
+      {
+        title: "硬貨不足",
+        message: "R01番レジ、硬貨が不足しています。補充してください。",
+        priority: 20,
+        color: "#FF9500",
+        icon: "cash",
+        registerId: "R01",
+        ruleId: "coin_shortage",
+      },
+      {
+        title: "未精算アラート",
+        message: "未精算の注文が5件あります。確認してください。",
+        priority: 40,
+        color: "#FF3B30",
+        icon: "orders",
+        registerId: null,
+        ruleId: "unpaid_orders_count",
+      },
+      {
+        title: "在庫不足",
+        message: "発注点を下回った商品が3件あります。品出し・発注を確認してください。",
+        priority: 15,
+        color: "#0A84FF",
+        icon: "inventory",
+        registerId: null,
+        ruleId: "low_stock_sku",
+      },
+      {
+        title: "POSエラー",
+        message: "POS端末で通信エラーを検知しました。",
+        priority: 80,
+        color: "#FF3B30",
+        icon: "error",
+        registerId: "R03",
+        ruleId: "pos_error_log",
+      },
+    ];
+
+    const state = {
+      connected: true,
+      history: [],
+      demoIndex: 0,
+      alertTimeout: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg) {
+      const t = $("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => t.classList.remove("show"), 2200);
+    }
+
+    function setStatus(mode) {
+      const dot = $("statusDot");
+      const label = $("statusLabel");
+      dot.className = "status-dot";
+      label.className = "status-label";
+      if (mode === "ok") {
+        label.textContent = "接続中";
+      } else if (mode === "connecting") {
+        dot.classList.add("warn");
+        label.classList.add("warn");
+        label.textContent = "接続中…";
+      } else if (mode === "error") {
+        dot.classList.add("err");
+        label.classList.add("err");
+        label.textContent = "接続エラー";
+      } else {
+        dot.classList.add("off");
+        label.classList.add("off");
+        label.textContent = "未接続";
+      }
+    }
+
+    function formatTime(d) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function hexToRgba(hex, a) {
+      const h = hex.replace("#", "");
+      const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    function makeCard(event, highlight) {
+      const el = document.createElement("div");
+      el.className = "alert-card" + (highlight ? " highlight" : "");
+      if (highlight) {
+        el.style.borderColor = hexToRgba(event.color, 0.7);
+        el.style.background = hexToRgba(event.color, 0.12);
+        el.style.boxShadow = `0 0 20px ${hexToRgba(event.color, 0.25)}`;
+      }
+      const iconSvg = ICONS[event.icon] || ICONS.alert;
+      el.innerHTML = `
+        <div class="card-icon" style="background:${hexToRgba(event.color, 0.18)};color:${event.color}">
+          <svg viewBox="0 0 24 24">${iconSvg}</svg>
+        </div>
+        <div class="card-body">
+          <div class="card-top">
+            <div class="card-title">${escapeHtml(event.title)}</div>
+            <div class="card-time">${formatTime(event.time)}</div>
+          </div>
+          <div class="card-msg">${escapeHtml(event.message)}</div>
+          <div class="card-chips">
+            <span class="chip" style="background:${hexToRgba(event.color, 0.15)};color:${event.color}">P${event.priority}</span>
+            ${event.registerId ? `<span class="chip" style="background:${hexToRgba("#0A84FF", 0.15)};color:var(--info)">レジ ${escapeHtml(event.registerId)}</span>` : ""}
+            <span class="chip" style="background:${hexToRgba("#9AA7B5", 0.15)};color:var(--text-sec)">${escapeHtml(event.ruleId)}</span>
+          </div>
+        </div>
+      `;
+      return el;
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderLists() {
+      const liveList = $("liveList");
+      const historyList = $("historyList");
+      const liveEmpty = $("liveEmpty");
+      const historyEmpty = $("historyEmpty");
+
+      // clear cards but keep empty nodes if needed
+      [...liveList.querySelectorAll(".alert-card")].forEach((n) => n.remove());
+      [...historyList.querySelectorAll(".alert-card")].forEach((n) => n.remove());
+
+      if (state.history.length === 0) {
+        if (liveEmpty) liveEmpty.style.display = "block";
+        if (historyEmpty) historyEmpty.style.display = "flex";
+        return;
+      }
+      if (liveEmpty) liveEmpty.style.display = "none";
+      if (historyEmpty) historyEmpty.style.display = "none";
+
+      state.history.forEach((ev, i) => {
+        liveList.appendChild(makeCard(ev, i === 0));
+        historyList.appendChild(makeCard(ev, false));
+      });
+    }
+
+    function triggerRipple(color) {
+      const layer = $("rippleLayer");
+      for (let i = 0; i < 2; i++) {
+        const r = document.createElement("div");
+        r.className = "ripple run";
+        r.style.borderColor = color;
+        r.style.animationDelay = i === 1 ? "0.15s" : "0s";
+        layer.appendChild(r);
+        setTimeout(() => r.remove(), 1400);
+      }
+    }
+
+    function setHeroAlert(event) {
+      const circle = $("heroCircle");
+      const title = $("heroTitle");
+      const msg = $("heroMsg");
+      const badge = $("heroBadge");
+      const icon = $("heroIcon");
+
+      circle.classList.add("alert");
+      circle.style.borderColor = event.color;
+      circle.style.background = hexToRgba(event.color, 0.15);
+      circle.style.boxShadow = `0 0 32px 4px ${hexToRgba(event.color, 0.4)}`;
+      icon.innerHTML = ICONS[event.icon] || ICONS.alert;
+      icon.style.stroke = event.color;
+
+      title.classList.add("alert");
+      title.style.color = event.color;
+      title.textContent = event.title;
+      msg.textContent = event.message;
+
+      if (event.registerId) {
+        badge.textContent = `レジ ${event.registerId}`;
+        badge.classList.add("show");
+      } else {
+        badge.classList.remove("show");
+      }
+
+      triggerRipple(event.color);
+
+      // optional vibration
+      if (navigator.vibrate && $("swVibrate").classList.contains("on")) {
+        navigator.vibrate(400);
+      }
+
+      clearTimeout(state.alertTimeout);
+      state.alertTimeout = setTimeout(() => {
+        // keep content, soft glow remains until next
+      }, 3000);
+    }
+
+    function resetHeroIdle() {
+      const circle = $("heroCircle");
+      const title = $("heroTitle");
+      const msg = $("heroMsg");
+      const badge = $("heroBadge");
+      const icon = $("heroIcon");
+      circle.classList.remove("alert");
+      circle.style.borderColor = "";
+      circle.style.background = "";
+      circle.style.boxShadow = "";
+      icon.innerHTML = ICONS.sensors;
+      icon.style.stroke = "";
+      title.classList.remove("alert");
+      title.style.color = "";
+      title.textContent = "待機中";
+      msg.textContent = "店舗報知を監視しています";
+      badge.classList.remove("show");
+    }
+
+    function pushAlert(raw) {
+      const event = {
+        ...raw,
+        time: new Date(),
+        id: "e" + Date.now(),
+      };
+      state.history.unshift(event);
+      if (state.history.length > 50) state.history.length = 50;
+      setHeroAlert(event);
+      renderLists();
+    }
+
+    // ---- Navigation ----
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const page = btn.dataset.nav;
+        document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".page").forEach((p) => {
+          p.classList.toggle("active", p.dataset.page === page);
+        });
+      });
+    });
+
+    // ---- Demo fire ----
+    $("demoBtn").addEventListener("click", () => {
+      const a = DEMO_ALERTS[state.demoIndex % DEMO_ALERTS.length];
+      state.demoIndex++;
+      pushAlert(a);
+    });
+
+    $("clearHistory").addEventListener("click", () => {
+      state.history = [];
+      resetHeroIdle();
+      renderLists();
+      showToast("履歴をクリアしました");
+    });
+
+    // ---- Settings switches ----
+    ["swDemo", "swVibrate", "swNotify"].forEach((id) => {
+      $(id).addEventListener("click", () => {
+        $(id).classList.toggle("on");
+        $(id).setAttribute("aria-checked", $(id).classList.contains("on"));
+      });
+    });
+
+    document.querySelectorAll(".role-chip").forEach((chip) => {
+      chip.addEventListener("click", () => chip.classList.toggle("selected"));
+    });
+
+    function updateWsHint() {
+      const host = $("inpHost").value.trim() || "192.168.1.10";
+      const port = $("inpPort").value.trim() || "8765";
+      $("wsHint").textContent = `接続先: ws://${host}:${port}`;
+      $("statusMeta").textContent = `ws://${host}:${port}`;
+    }
+    $("inpHost").addEventListener("input", updateWsHint);
+    $("inpPort").addEventListener("input", updateWsHint);
+
+    $("btnConnect").addEventListener("click", () => {
+      setStatus("connecting");
+      showToast("接続しています…");
+      setTimeout(() => {
+        state.connected = true;
+        setStatus("ok");
+        showToast("接続しました（UIモック）");
+      }, 600);
+    });
+    $("btnDisconnect").addEventListener("click", () => {
+      state.connected = false;
+      setStatus("off");
+      showToast("切断しました");
+    });
+    $("btnSave").addEventListener("click", () => {
+      updateWsHint();
+      setStatus("connecting");
+      setTimeout(() => {
+        setStatus("ok");
+        showToast("設定を保存して再接続しました");
+      }, 500);
+    });
+
+    // Auto demo sequence for exhibition feel (optional first alert after load)
+    setTimeout(() => {
+      // leave idle on first paint; user taps デモ発火
+    }, 400);
+  </script>
+</body>
+</html>

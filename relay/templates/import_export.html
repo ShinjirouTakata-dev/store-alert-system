@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}入出力（店舗引き継ぎ）{% endblock %}
+{% block content %}
+<div class="help">
+  <strong>他店への設定引き継ぎ</strong>に使います。<br>
+  ① この店の設定を「エクスポート」してUSB等へ保存 → ② 先方店舗で「インポート」。<br>
+  インポート前に現在の設定は自動バックアップされます。パスワードが含まれるため取り扱いに注意してください。
+</div>
+
+<div class="panel">
+  <h2>エクスポート</h2>
+  <p>現在の <code>config.json</code> をそのままダウンロードします。</p>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('export_config') }}">設定ファイルをダウンロード</a>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>インポート</h2>
+  <p>他店またはバックアップから取得した JSON をアップロードします。形式チェック後に反映します。</p>
+  <form method="post" action="{{ url_for('import_config') }}" enctype="multipart/form-data">
+    <div class="form-row">
+      <label>設定ファイル（.json）</label>
+      <input type="file" name="file" accept=".json,application/json" required>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" name="confirm" id="confirm" required>
+      <label for="confirm">現在の設定を上書きすることを理解しました（バックアップは自動作成）</label>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn btn-danger">インポートして上書き</button>
+    </div>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>現在の設定サマリ</h2>
+  <ul>
+    <li>スピーカー: {{ stats.speakers }} 台</li>
+    <li>DB接続: {{ stats.db_connections }} 件</li>
+    <li>ルール: {{ stats.rules_enabled }} / {{ stats.rules_total }} 有効</li>
+  </ul>
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}スピーカー{% endblock %}
+{% block content %}
+<div class="help">
+  店舗内の AXIS スピーカーを登録します。レジ横・バックヤード・事務所など、担当者の場所ごとに1台ずつ登録し、
+  報知ルールの「通知先」で選びます。
+</div>
+<div class="panel">
+  <h2>スピーカー一覧</h2>
+  <table class="data">
+    <thead>
+      <tr><th>ID</th><th>名称</th><th>ホスト</th><th>ユーザー</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for s in speakers %}
+      <tr>
+        <td><strong>{{ s.id }}</strong></td>
+        <td>{{ s.get('name', '') }}</td>
+        <td>{{ s.get('host') }}:{{ s.get('port', 80) }}</td>
+        <td>{{ s.get('username', '') }}</td>
+        <td>
+          <a class="btn btn-sm btn-secondary" href="{{ url_for('speaker_edit', speaker_id=s.id) }}">編集</a>
+          <form method="post" action="{{ url_for('speaker_delete', speaker_id=s.id) }}" style="display:inline"
+                onsubmit="return confirm('スピーカー「{{ s.id }}」を削除しますか？');">
+            <button type="submit" class="btn btn-sm btn-danger">削除</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">未登録です</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('speaker_new') }}">スピーカーを追加</a>
+  </div>
+</div>
+{% endblock %}
