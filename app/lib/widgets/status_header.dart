@@ -49,6 +49,20 @@ class StatusHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
+          // 動く Muse（アイドルアニメーション）。このアプリの通知元が
+          // 一目で分かるよう、常時表示する。
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.asset(
+              'assets/muse_idle.gif',
+              width: 34,
+              height: 34,
+              fit: BoxFit.cover,
+              // アセット読込に失敗してもヘッダー自体は崩さない
+              errorBuilder: (_, __, ___) => const SizedBox(width: 34, height: 34),
+            ),
+          ),
+          const SizedBox(width: 10),
           Container(
             width: 10,
             height: 10,
